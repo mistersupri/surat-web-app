@@ -38,7 +38,7 @@ COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --chown=node:node scripts/ops ./ops
 COPY --chmod=755 scripts/docker-entrypoint.sh /usr/local/bin/sisurat
 VOLUME ["/data"]
-USER node
+
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
