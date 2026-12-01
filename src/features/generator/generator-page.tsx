@@ -33,16 +33,20 @@ export function GeneratorPage() {
   const l = dari ? src.data?.letter : undefined;
   const initial: LetterValues = {
     perihal: l ? `Tanggapan atas ${l.perihal}` : '',
-    tujuan: l ? `${l.asal}${l.instansi ? `, ${l.instansi}` : ''}` : '',
+    tujuan: l ? l.asal : '',
+    instansi: l?.instansi || '', unit_kerja: l?.unit_kerja || '', tempat: '',
     tgl_surat: todayIso(),
-    nomor_surat: '',
+    nomor_urut: '', kode_klasifikasi: detail.data?.template.kode_klasifikasi || l?.kode_klasifikasi || '',
+    sifat: 'Biasa', lampiran: '',
     penandatangan_id: signers.find((u) => u.role === 'pimpinan')?.id || null,
     fields: l ? { alamat_penerima: l.alamat || '', dasar_surat: `surat ${l.asal} nomor ${l.no_surat} tanggal ${fmtDate(l.tgl_surat)} perihal ${l.perihal}` } : ({} as Record<string, string>),
+    lampiran_judul: '', lampiran_isi: '',
   };
   /** Lanjut mencatat: isian yang sudah diketik dibawa ke formulir Catat Surat Keluar. */
-  const toRecord = (f: LetterValues) => {
+  const toRecord = (f: LetterValues, nomor: string | null) => {
     const p = new URLSearchParams({ perihal: f.perihal, tujuan: f.tujuan, tgl: f.tgl_surat, jenis: detail.data?.template.jenis || '' });
-    if (f.nomor_surat) p.set('nomor', f.nomor_surat);
+    if (nomor) p.set('nomor', nomor);
+    for (const [k, v] of [['instansi', f.instansi], ['unit', f.unit_kerja], ['klasifikasi', f.kode_klasifikasi], ['lampiran', f.lampiran]] as const) if (v) p.set(k, v);
     if (f.penandatangan_id) p.set('penandatangan', String(f.penandatangan_id));
     if (dari) p.set('dari', dari);
     router.push(`/surat-keluar/baru?${p}`);
@@ -75,7 +79,7 @@ export function GeneratorPage() {
       {tplId && (
         <Section title="2. Isi surat, lihat hasilnya, lalu unduh" intro="Cetak dan tanda tangani hasil unduhan. Tombol di bawah formulir membawa isian ini ke pencatatan surat keluar.">
           {detail.isPending || (dari && src.isPending) || users.isPending ? <Loading /> : !active ? <Empty title="Template ini belum siap dipakai" /> : (
-            <LetterForm key={`${tplId}-${l?.id || 0}-${signers.length}`} fields={active.fields} versionId={active.id} initial={initial} signers={signers}
+            <LetterForm key={`${tplId}-${l?.id || 0}-${signers.length}-${detail.data?.template.id}`} fields={active.fields} versionId={active.id} initial={initial} signers={signers}
               pending={false} submitLabel="Sudah Ditandatangani? Catat Surat Keluar" onSubmit={toRecord} />
           )}
         </Section>

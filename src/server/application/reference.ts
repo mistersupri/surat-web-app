@@ -1,5 +1,5 @@
 import { forbidden, invalid, notFound } from '@/domain/errors';
-import { isLockedRef, isRefKategori, REF_KATEGORI, REF_KEYS, type RefKategori } from '@/domain/reference';
+import { isLockedRef, isRefKategori, KODE_KLASIFIKASI, REF_KATEGORI, REF_KEYS, type RefKategori } from '@/domain/reference';
 import { can } from '@/domain/roles';
 import { int, str } from '@/domain/validation';
 import { auditFor, runBulk, runRows, type Ctx, type Deps } from './context';
@@ -99,6 +99,11 @@ export async function ensureRefDefaults(r: Repos) {
     if ((await r.refs.count(k)) > 0) continue;
     for (const [i, nilai] of REF_KATEGORI[k].defaults.entries()) await r.refs.insert({ kategori: k, nilai, keterangan: null, urutan: i + 1 });
   }
+  // Jenis surat yang ditambahkan kemudian (Surat Tugas, Surat Keterangan, Surat Pengantar) dipasang sekali bila belum ada.
+  // Yang sudah ada, termasuk yang dinonaktifkan admin, tidak disentuh.
+  for (const nilai of ['Surat Tugas', 'Surat Keterangan', 'Surat Pengantar']) {
+    if (!(await r.refs.exists('jenis_surat', nilai))) await r.refs.insert({ kategori: 'jenis_surat', nilai, keterangan: null, urutan: 50 });
+  }
 }
 
 /* ---------- Instansi ---------- */
@@ -168,17 +173,94 @@ export async function exportInstansi(d: Deps, ctx: Ctx, q: Record<string, string
   return { columns: ['Nama', 'Singkatan', 'Alamat', 'Telepon', 'Email', 'Jumlah surat', 'Aktif'], rows: rows.map((x) => [x.nama, x.singkatan, x.alamat, x.telepon, x.email, x.jumlah_surat, x.aktif ? 'Ya' : 'Tidak']) };
 }
 
+/* ---------- Klasifikasi arsip ---------- */
+
+const kFilter = (q: Record<string, string | undefined>) => ({ q: q.q?.slice(0, 80), aktif: q.aktif === '1' ? true : q.aktif === '0' ? false : null });
+
+export function listKlasifikasi(d: Deps, ctx: Ctx, q: Record<string, string | undefined>) {
+  if (!can.manageIn(ctx.actor) && !can.admin(ctx.actor)) throw forbidden();
+  return d.uow.read.klasifikasi.list(kFilter(q), q);
+}
+/** Kode aktif untuk pilihan di formulir (siapa pun yang masuk). */
+export const klasifikasiOptions = (d: Deps) => d.uow.read.klasifikasi.options();
+
+function kBody(b: Body) {
+  const kode = str(b.kode, 'Kode klasifikasi', { max: 30 }).replace(/\s+/g, '').toUpperCase();
+  if (!KODE_KLASIFIKASI.test(kode)) throw invalid('Kode klasifikasi hanya boleh berisi huruf, angka, titik, garis miring, atau tanda hubung');
+  return { kode, nama: str(b.nama, 'Nama klasifikasi', { max: 300 }), keterangan: str(b.keterangan, 'Keterangan', { max: 500, required: false }) };
+}
+
+export async function createKlasifikasi(d: Deps, ctx: Ctx, b: Body) {
+  requireManage(ctx);
+  const v = kBody(b);
+  return d.uow.run(async (r) => {
+    if (await r.klasifikasi.idByKode(v.kode)) throw invalid(`Kode ${v.kode} sudah ada`);
+    const id = await r.klasifikasi.insert(v);
+    await auditFor(r, ctx, 'KLASIFIKASI_DIBUAT', 'klasifikasi', id, { kode: v.kode });
+    return { id };
+  });
+}
+
+export async function updateKlasifikasi(d: Deps, ctx: Ctx, id: number, b: Body) {
+  requireManage(ctx);
+  const v = { ...kBody(b), aktif: b.aktif !== false };
+  await d.uow.run(async (r) => {
+    const other = await r.klasifikasi.idByKode(v.kode);
+    if (other && other !== id) throw invalid(`Kode ${v.kode} sudah ada`);
+    if (!(await r.klasifikasi.update(id, v))) throw notFound();
+    await auditFor(r, ctx, 'KLASIFIKASI_DIUBAH', 'klasifikasi', id, { kode: v.kode, aktif: v.aktif });
+  });
+}
+
+export function setKlasifikasiActive(d: Deps, ctx: Ctx, b: Body) {
+  requireManage(ctx);
+  const aktif = Boolean(b.aktif);
+  return runBulk(b.ids, (id) => d.uow.run(async (r) => {
+    if (!(await r.klasifikasi.setActive(id, aktif))) throw notFound();
+    await auditFor(r, ctx, aktif ? 'KLASIFIKASI_DIAKTIFKAN' : 'KLASIFIKASI_DINONAKTIFKAN', 'klasifikasi', id, { massal: true });
+  }));
+}
+
+/** Impor kolom: kode, nama (wajib), keterangan. Kode yang sudah ada diperbarui namanya (mengikuti Kepgub terbaru). */
+export function importKlasifikasi(d: Deps, ctx: Ctx, rows: Record<string, string>[]) {
+  requireManage(ctx);
+  return runRows(rows, async (row) => {
+    const b = { kode: row.kode || row.kode_klasifikasi, nama: row.nama || row.uraian || row.nama_klasifikasi, keterangan: row.keterangan };
+    const id = await d.uow.read.klasifikasi.idByKode(String(b.kode || ''));
+    if (id) { await updateKlasifikasi(d, ctx, id, b); return { id }; }
+    return createKlasifikasi(d, ctx, b);
+  });
+}
+
+export async function exportKlasifikasi(d: Deps, ctx: Ctx, q: Record<string, string | undefined>) {
+  requireManage(ctx);
+  const rows = await d.uow.read.klasifikasi.all(kFilter(q));
+  return { columns: ['Kode', 'Nama', 'Keterangan', 'Jumlah surat', 'Aktif'], rows: rows.map((x) => [x.kode, x.nama, x.keterangan, x.jumlah_surat, x.aktif ? 'Ya' : 'Tidak']) };
+}
+
+/**
+ * Kode klasifikasi dari masukan formulir. Kode yang dikenal memakai ejaan di tabel; kode yang belum terdaftar tetap
+ * diterima (daftar Kepgub mungkin belum diimpor) asal bentuknya wajar.
+ */
+export async function klasifikasiValue(r: Repos, raw: unknown): Promise<string | null> {
+  const v = String(raw ?? '').replace(/\s+/g, '').toUpperCase().slice(0, 30);
+  if (!v) return null;
+  if (!KODE_KLASIFIKASI.test(v)) throw invalid('Kode klasifikasi tidak valid');
+  return (await r.klasifikasi.canonical(v)) ?? v;
+}
+
 /** Contoh file impor: judul kolom dan satu baris contoh. */
 export const IMPORT_TEMPLATES = {
   instansi: { columns: ['Nama', 'Singkatan', 'Alamat', 'Telepon', 'Email'], example: ['Dinas Pendidikan Provinsi', 'Disdik', 'Jl. Contoh No. 1', '021-000000', 'surat@contoh.go.id'] },
   referensi: { columns: ['Nilai', 'Keterangan', 'Urutan'], example: ['Surat Tugas', 'Penugasan pegawai', '10'] },
   'surat-masuk': {
-    columns: ['Nomor surat', 'Tanggal surat (YYYY-MM-DD)', 'Tanggal diterima (YYYY-MM-DD)', 'Pengirim', 'Instansi', 'Alamat', 'Perihal', 'Jenis surat', 'Sifat', 'Prioritas', 'Lampiran', 'Catatan'],
-    example: ['005/123/X/2026', '2026-10-01', '2026-10-02', 'Kepala Sekolah', 'SDN Contoh 01', 'Jl. Contoh No. 2', 'Permohonan data peserta didik', 'Surat Dinas', 'Biasa', 'Normal', '1 berkas', ''],
+    columns: ['Nomor surat', 'Tanggal surat (YYYY-MM-DD)', 'Tanggal diterima (YYYY-MM-DD)', 'Pengirim', 'Instansi', 'Unit kerja', 'Alamat', 'Perihal', 'Jenis surat', 'Klasifikasi', 'Sifat', 'Prioritas', 'Lampiran', 'Catatan'],
+    example: ['005/123/X/2026', '2026-10-01', '2026-10-02', 'Kepala Sekolah', 'SDN Contoh 01', '', 'Jl. Contoh No. 2', 'Permohonan data peserta didik', 'Surat Dinas', '', 'Biasa', 'Normal', '1 berkas', ''],
   },
   pengguna: {
     columns: ['Nama pengguna', 'Nama', 'Peran', 'Kode unit', 'Jabatan', 'NIP', 'Email', 'Kata sandi awal'],
     example: ['budi.santoso', 'Budi Santoso', 'pelaksana', 'DATA', 'Staf', '', '', 'GantiSegera123'],
   },
-  unit: { columns: ['Kode', 'Nama'], example: ['SAR', 'Sarana Prasarana'] },
+  unit: { columns: ['Instansi', 'Nama', 'Kode'], example: ['Dinas Pendidikan Provinsi DKI Jakarta', 'Bidang Sekolah Menengah Pertama', ''] },
+  klasifikasi: { columns: ['Kode', 'Nama', 'Keterangan'], example: ['PK.00.00', 'Perencanaan kegiatan', 'Kepgub tentang klasifikasi arsip'] },
 } as const;

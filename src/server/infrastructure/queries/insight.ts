@@ -2,7 +2,7 @@ import { STATUS_IN, type StatusIn } from '@/domain/letter-in';
 import { STATUS_OUT, type StatusOut } from '@/domain/letter-out';
 import type { InsightQueries, ReportQueries, ReportTable } from '@/server/application/ports';
 import type { Db } from '../db/client';
-import { like, visibleLettersIn, visibleLettersOut, Where } from '../db/visibility';
+import { like, pageParams, visibleLettersIn, visibleLettersOut, Where } from '../db/visibility';
 
 const DL = `COALESCE((SELECT min(d.deadline) FROM dispositions d WHERE d.letter_in_id=li.id AND d.status IN ('BARU','DITERIMA')), li.sla_due)`;
 const OPEN_IN = `li.status NOT IN ('SELESAI','DIARSIPKAN')`;
@@ -145,6 +145,44 @@ export const insightQueries = (db: Db): InsightQueries => ({
          FROM letters_out lo WHERE EXTRACT(YEAR FROM lo.tgl_surat)=$1 AND EXTRACT(MONTH FROM lo.tgl_surat)=$2 AND ${v.sql} ORDER BY lo.tgl_surat, lo.id`,
       [f.tahun, f.bulan, ...v.params],
     ) as never;
+  },
+  async archiveSearch(actor, f, q) {
+    const withIn = f.arah !== 'keluar';
+    const inW = new Where(visibleLettersIn(actor, 'li'));
+    const both = (w: Where, a: 'li' | 'lo', tgl: string) => {
+      if (f.tahun) w.add(`EXTRACT(YEAR FROM ${tgl}) = ?`, f.tahun);
+      if (f.bulan) w.add(`EXTRACT(MONTH FROM ${tgl}) = ?`, f.bulan);
+      if (f.from) w.add(`${tgl} >= ?`, f.from);
+      if (f.to) w.add(`${tgl} <= ?`, f.to);
+      if (f.jenis) w.add(`${a}.jenis = ?`, f.jenis);
+      if (f.klasifikasi) w.add(`upper(${a}.kode_klasifikasi) = upper(?)`, f.klasifikasi);
+      if (f.sifat) w.add(`${a}.sifat = ?`, f.sifat);
+      if (f.instansi) w.add(`(${a}.instansi ILIKE ? OR ${a}.unit_kerja ILIKE ?)`, like(f.instansi));
+    };
+    both(inW, 'li', 'li.tgl_diterima');
+    if (f.q) inW.add('(li.no_agenda ILIKE ? OR li.no_surat ILIKE ? OR li.perihal ILIKE ? OR li.asal ILIKE ?)', like(f.q));
+    // Bila surat masuk ikut, parameternya di depan: nomor placeholder surat keluar dilanjutkan setelahnya.
+    const prefix = withIn ? inW.params : [];
+    const vo = visibleLettersOut(actor, 'lo', prefix.length);
+    const outW = new Where({ sql: vo.sql, params: [...prefix, ...vo.params] });
+    both(outW, 'lo', 'lo.tgl_surat');
+    if (f.q) {
+      outW.add('(lo.no_agenda ILIKE ? OR lo.nomor_surat ILIKE ? OR lo.perihal ILIKE ? OR lo.tujuan ILIKE ?)', like(f.q));
+    }
+    const parts: string[] = [];
+    if (withIn) parts.push(`SELECT 'masuk' AS arah, li.id, li.no_agenda, li.no_surat AS nomor, li.perihal, concat_ws(', ', li.asal, li.unit_kerja, li.instansi) AS pihak,
+        li.tgl_diterima AS tanggal, li.jenis, li.kode_klasifikasi, li.sifat, li.status, (SELECT count(*)::int FROM attachments a WHERE a.letter_in_id=li.id) AS dokumen
+      FROM letters_in li WHERE ${inW.sql}`);
+    if (f.arah !== 'masuk') parts.push(`SELECT 'keluar' AS arah, lo.id, lo.no_agenda, lo.nomor_surat AS nomor, lo.perihal, concat_ws(', ', lo.tujuan, lo.unit_kerja, lo.instansi) AS pihak,
+        lo.tgl_surat AS tanggal, lo.jenis, lo.kode_klasifikasi, lo.sifat, lo.status, (SELECT count(*)::int FROM attachments a WHERE a.letter_out_id=lo.id) AS dokumen
+      FROM letters_out lo WHERE ${outW.sql}`);
+    // Surat keluar memakai parameter gabungan (masuk + keluar); bila hanya surat masuk, cukup parameter masuk.
+    const params = f.arah === 'masuk' ? inW.params : outW.params;
+    const union = parts.join(' UNION ALL ');
+    const pg = pageParams(q, { sorts: { tanggal: 'tanggal', perihal: 'perihal', nomor: 'nomor' }, defaultSort: 'tanggal' });
+    const items = await db.all(`SELECT * FROM (${union}) x ORDER BY ${pg.orderBy}, id DESC LIMIT ${pg.limit} OFFSET ${pg.offset}`, params);
+    const total = (await db.one<{ n: number }>(`SELECT count(*)::int AS n FROM (${union}) x`, params))!.n;
+    return { items: items as never, total, page: pg.page, pageSize: pg.pageSize };
   },
   async yearStats(actor, tahun) {
     const vi = visibleLettersIn(actor, 'li', 1);

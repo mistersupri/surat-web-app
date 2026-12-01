@@ -19,6 +19,8 @@ import { METODE, PRIORITAS, PRIORITAS_DISPOSISI, SIFAT, TINDAKAN } from '@/domai
 import { api } from '@/lib/api-client';
 import { plusDays, todayIso } from '@/lib/format';
 import { useRefValues } from '@/features/reference/api';
+import { InstansiUnitFields, KlasifikasiField } from '@/features/reference/pickers';
+import { REF_KATEGORI } from '@/domain/reference';
 import { KEYS, useUnits, useUserOptions, type DispositionView, type LetterInDetail } from './api';
 
 interface DialogProps { open: boolean; onOpenChange: (o: boolean) => void }
@@ -45,7 +47,7 @@ export function DisposeFields({ f, setF, onlyStaff = false }: { f: DisposeForm; 
   return (
     <>
       <Choices legend="1. Kepada unit kerja" hint="Pejabat di unit itu yang akan menerima.">
-        {units.isPending ? <Loading rows={1} /> : (units.data || []).filter((u) => u.aktif && u.kode !== 'PIM').map((u) => (
+        {units.isPending ? <Loading rows={1} /> : (units.data || []).filter((u) => u.aktif && u.internal && u.kode !== 'PIM').map((u) => (
           <ChoiceRow key={u.id}><Checkbox checked={f.to_unit_ids.includes(u.id)} onCheckedChange={() => setF({ ...f, to_unit_ids: toggle(f.to_unit_ids, u.id) })} /><span className="font-semibold">{u.nama}</span></ChoiceRow>
         ))}
       </Choices>
@@ -208,16 +210,23 @@ export function FinishDialog({ data, ...o }: DialogProps & { data: LetterInDetai
 export function EditDialog({ data, ...o }: DialogProps & { data: LetterInDetail }) {
   const l = data.letter;
   const sifatList = useRefValues('sifat', SIFAT);
-  const [f, setF] = useState({ no_surat: l.no_surat, tgl_surat: l.tgl_surat, asal: l.asal, instansi: l.instansi || '', alamat: l.alamat || '', perihal: l.perihal, sifat: l.sifat, prioritas: l.prioritas, lampiran: l.lampiran || '', catatan: l.catatan || '' });
+  const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
+  const [f, setF] = useState({
+    no_surat: l.no_surat, kode_klasifikasi: l.kode_klasifikasi || '', tgl_surat: l.tgl_surat, asal: l.asal, instansi: l.instansi || '', unit_kerja: l.unit_kerja || '',
+    alamat: l.alamat || '', perihal: l.perihal, jenis: l.jenis, sifat: l.sifat, prioritas: l.prioritas, lampiran: l.lampiran || '', catatan: l.catatan || '',
+  });
   const act = useAction(() => api.put(`/letters-in/${l.id}`, f), { success: 'Data surat sudah diperbarui.', keys: KEYS, onDone: () => o.onOpenChange(false) });
   const s = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   return (
     <ActionDialog {...o} title="Ubah data surat" confirmLabel="Simpan Perubahan" pending={act.isPending} onConfirm={() => act.mutate()}>
       <Field label="Perihal" required>{(p) => <Textarea {...p} value={f.perihal} onChange={s('perihal')} />}</Field>
       <Field label="Nomor surat" required>{(p) => <Input {...p} value={f.no_surat} onChange={s('no_surat')} />}</Field>
+      <KlasifikasiField value={f.kode_klasifikasi} onChange={(v) => setF({ ...f, kode_klasifikasi: v })} />
       <Field label="Tanggal surat" required>{(p) => <Input {...p} type="date" value={f.tgl_surat} onChange={s('tgl_surat')} />}</Field>
+      <Field label="Jenis surat" required>{(p) => <NativeSelect {...p} value={f.jenis} onChange={s('jenis')}>{(jenisList.includes(f.jenis) ? jenisList : [f.jenis, ...jenisList]).map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+      <InstansiUnitFields instansiLabel="Instansi pengirim" unitLabel="Unit kerja pengirim" instansi={f.instansi} unit={f.unit_kerja}
+        onInstansi={(v) => setF((c) => ({ ...c, instansi: v }))} onUnit={(v) => setF((c) => ({ ...c, unit_kerja: v }))} />
       <Field label="Pengirim (nama atau jabatan)" required>{(p) => <Input {...p} value={f.asal} onChange={s('asal')} />}</Field>
-      <Field label="Instansi pengirim">{(p) => <Input {...p} value={f.instansi} onChange={s('instansi')} />}</Field>
       <Field label="Alamat pengirim">{(p) => <Input {...p} value={f.alamat} onChange={s('alamat')} />}</Field>
       <Field label="Sifat surat" required>{(p) => <NativeSelect {...p} value={f.sifat} onChange={s('sifat')}>{sifatList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
       <Field label="Seberapa mendesak" required>{(p) => <NativeSelect {...p} value={f.prioritas} onChange={s('prioritas')}>{PRIORITAS.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
@@ -235,7 +244,7 @@ export function QrDialog({ id, ...o }: DialogProps & { id: number }) {
   return (
     <Dialog {...o}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Kode QR surat</DialogTitle><DialogDescription>Tempel di map surat. Bila dipindai, membuka halaman surat ini (perlu masuk ke aplikasi).</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Kode QR surat</DialogTitle><DialogDescription>Tempel di map surat. Pegawai yang memindainya langsung ke halaman surat ini. Orang lain, misalnya pengirim, melihat status suratnya tanpa perlu masuk atau membuat akun.</DialogDescription></DialogHeader>
         <DialogBody className="items-center text-center">
           {q.data ? <><img src={q.data.dataUrl} alt="Kode QR halaman surat" width={240} height={240} /><p className="break-all text-muted-foreground">{q.data.url}</p></> : <Loading rows={1} />}
           <Button variant="outline" onClick={() => window.print()}>Cetak</Button>

@@ -15,7 +15,7 @@ import { BrandMark } from '@/components/app/branding';
 import { api } from '@/lib/api-client';
 
 /** Pelacakan surat untuk pengirim: satu isian, satu tombol, lalu tahapan yang dilalui surat. */
-export function TrackingPage({ initial }: { initial: string }) {
+export function TrackingPage({ initial, notice }: { initial: string; notice?: string }) {
   const id = useId();
   const [text, setText] = useState(initial);
   const [code, setCode] = useState(() => normalizeTrackCode(initial));
@@ -56,6 +56,7 @@ export function TrackingPage({ initial }: { initial: string }) {
             {err && <p className="rounded-xl bg-late-soft px-3 py-2 text-sm font-semibold text-late" role="alert">{err}</p>}
           </form>
         </section>
+        {notice && !code && <Alert>{notice}</Alert>}
         {code && (q.isPending ? <Card><CardContent><Loading label="Mencari surat…" rows={3} /></CardContent></Card> : q.isError ? (
           <Alert variant="late">{q.error.message}. Periksa kembali kode pada tanda terima, atau hubungi kantor yang menerima surat Anda.</Alert>
         ) : (

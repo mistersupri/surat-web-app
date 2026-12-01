@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CameraIcon, FileUpIcon, KeyboardIcon, ScanTextIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { useInstansiOptions, useRefValues } from '@/features/reference/api';
+import { useRefValues } from '@/features/reference/api';
+import { InstansiUnitFields, KlasifikasiField } from '@/features/reference/pickers';
 import { toast } from 'sonner';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -23,15 +24,16 @@ const withCurrent = (list: string[], v: string) => (v && !list.includes(v) ? [v,
 import { api } from '@/lib/api-client';
 import { todayIso } from '@/lib/format';
 
-const EMPTY = { no_surat: '', tgl_surat: todayIso(), tgl_diterima: todayIso(), asal: '', instansi: '', alamat: '', perihal: '', jenis: 'Surat Dinas', sifat: 'Biasa', prioritas: 'Normal', lampiran: '', catatan: '' };
+const EMPTY = { no_surat: '', kode_klasifikasi: '', tgl_surat: todayIso(), tgl_diterima: todayIso(), asal: '', instansi: '', unit_kerja: '', alamat: '', perihal: '', jenis: 'Surat Dinas', sifat: 'Biasa', prioritas: 'Normal', lampiran: '', catatan: '' };
 type Form = typeof EMPTY;
 interface Ocr { fields: Record<string, { value: string; conf: number; review?: boolean }>; quality: { meanConf: number; warnings: string[]; engine?: string }; failed?: boolean; preview?: string }
 
 /** Penanda isian hasil foto yang kurang yakin terbaca: kotak kuning dan kalimat "Periksa isian ini". */
-function OcrNote({ ocr, k }: { ocr: Ocr | null; k: string }) {
+function OcrNote({ ocr, k, optional }: { ocr: Ocr | null; k: string; optional?: boolean }) {
   if (!ocr || ocr.failed) return null;
   const c = ocr.fields[k];
   if (c && !c.review) return null;
+  if (!c && optional) return null;
   return <p className="rounded-lg bg-warn-soft px-3 py-1 text-xs font-semibold text-warn">{c ? 'Kurang jelas terbaca. Periksa dengan surat aslinya.' : 'Tidak terbaca. Ketik sendiri.'}</p>;
 }
 
@@ -47,7 +49,6 @@ export function NewLetterInPage() {
   const cam = useRef<HTMLInputElement>(null);
   const sifatList = useRefValues('sifat', SIFAT);
   const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
-  const instansiList = useInstansiOptions().data || [];
   const gal = useRef<HTMLInputElement>(null);
   const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
@@ -64,7 +65,11 @@ export function NewLetterInPage() {
       setOcr(r);
       if (r.preview) setPhoto({ file, url: r.preview });
       const g = (k: string) => r.fields[k]?.value;
-      setF((s) => ({ ...s, no_surat: g('no_surat') || '', tgl_surat: g('tgl_surat') || s.tgl_surat, asal: g('asal') || '', instansi: g('instansi') || '', alamat: g('alamat') || '', perihal: g('perihal') || '', sifat: g('sifat') || 'Biasa', lampiran: g('lampiran') || '' }));
+      setF((s) => ({
+        ...s, no_surat: g('no_surat') || '', kode_klasifikasi: g('kode_klasifikasi') || '', tgl_surat: g('tgl_surat') || s.tgl_surat, asal: g('asal') || '',
+        instansi: g('instansi') || '', unit_kerja: g('unit_kerja') || '', alamat: g('alamat') || '', perihal: g('perihal') || '',
+        jenis: g('jenis') || s.jenis, sifat: g('sifat') || 'Biasa', lampiran: g('lampiran') || '',
+      }));
     } catch (e) {
       toast.error((e as Error).message);
       setOcr({ fields: {}, quality: { warnings: [(e as Error).message], meanConf: 0 }, failed: true });
@@ -126,10 +131,6 @@ export function NewLetterInPage() {
 
   const lowCount = ocr && !ocr.failed ? ['no_surat', 'tgl_surat', 'asal', 'perihal'].filter((k) => !ocr.fields[k] || ocr.fields[k].review).length : 0;
 
-  const pickInstansi = (v: string) => {
-    const hit = instansiList.find((x) => x.nama.toLowerCase() === v.toLowerCase());
-    setF((cur) => ({ ...cur, instansi: v, alamat: hit && !cur.alamat ? hit.alamat || '' : cur.alamat }));
-  };
   const form = (
     <form onSubmit={submit} noValidate className="flex flex-col gap-6">
       <Section title="Isi surat">
@@ -137,20 +138,19 @@ export function NewLetterInPage() {
           <Field className="sm:col-span-2" label="Perihal" required error={errs.perihal}>{(p) => <><Textarea {...p} rows={2} value={f.perihal} onChange={set('perihal')} /><OcrNote ocr={ocr} k="perihal" /></>}</Field>
           <Field label="Nomor surat" required error={errs.no_surat} hint="Ditulis persis seperti di surat.">{(p) => <><Input {...p} value={f.no_surat} onChange={set('no_surat')} /><OcrNote ocr={ocr} k="no_surat" /></>}</Field>
           <Field label="Tanggal surat" required>{(p) => <><Input {...p} type="date" value={f.tgl_surat} onChange={set('tgl_surat')} /><OcrNote ocr={ocr} k="tgl_surat" /></>}</Field>
-          <Field label="Jenis surat" required>{(p) => <NativeSelect {...p} value={f.jenis} onChange={set('jenis')}>{withCurrent(jenisList, f.jenis).map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+          <Field label="Jenis surat" required hint="Nota Dinas, Surat Tugas, Undangan, dan lainnya.">{(p) => <><NativeSelect {...p} value={f.jenis} onChange={set('jenis')}>{withCurrent(jenisList, f.jenis).map((x) => <option key={x}>{x}</option>)}</NativeSelect><OcrNote ocr={ocr} k="jenis" optional /></>}</Field>
+          <KlasifikasiField value={f.kode_klasifikasi} onChange={(v) => setF((s) => ({ ...s, kode_klasifikasi: v }))} hint="Kode di nomor surat, mis. PK.00.00. Boleh dikosongkan." />
           <Field label="Sifat surat" required>{(p) => <><NativeSelect {...p} value={f.sifat} onChange={set('sifat')}>{withCurrent(sifatList, f.sifat).map((x) => <option key={x}>{x}</option>)}</NativeSelect><OcrNote ocr={ocr} k="sifat" /></>}</Field>
           <Field label="Lampiran" hint="Contoh: 1 berkas.">{(p) => <Input {...p} value={f.lampiran} onChange={set('lampiran')} />}</Field>
         </CardContent></Card>
       </Section>
       <Section title="Pengirim">
         <Card><CardContent className="grid gap-4 sm:grid-cols-2">
+          <InstansiUnitFields instansiLabel="Instansi pengirim" unitLabel="Unit kerja pengirim" instansi={f.instansi} unit={f.unit_kerja}
+            onInstansi={(v, hit) => setF((cur) => ({ ...cur, instansi: v, alamat: hit && !cur.alamat ? hit.alamat || '' : cur.alamat }))}
+            onUnit={(v) => setF((cur) => ({ ...cur, unit_kerja: v }))} notes={{ instansi: <OcrNote ocr={ocr} k="instansi" /> }} />
           <Field label="Pengirim (nama atau jabatan)" required error={errs.asal}>{(p) => <><Input {...p} value={f.asal} onChange={set('asal')} placeholder="Contoh: Kepala Sekolah" /><OcrNote ocr={ocr} k="asal" /></>}</Field>
-          <Field label="Instansi pengirim" hint="Ketik untuk memilih dari daftar instansi, atau tulis yang baru.">{(p) => <>
-            <Input {...p} list="daftar-instansi" value={f.instansi} onChange={(e) => pickInstansi(e.target.value)} autoComplete="off" />
-            <datalist id="daftar-instansi">{instansiList.map((x) => <option key={x.id} value={x.nama}>{x.singkatan || ''}</option>)}</datalist>
-            <OcrNote ocr={ocr} k="instansi" />
-          </>}</Field>
-          <Field className="sm:col-span-2" label="Alamat pengirim">{(p) => <Input {...p} value={f.alamat} onChange={set('alamat')} />}</Field>
+          <Field label="Alamat pengirim">{(p) => <Input {...p} value={f.alamat} onChange={set('alamat')} />}</Field>
         </CardContent></Card>
       </Section>
       <Section title="Penerimaan">

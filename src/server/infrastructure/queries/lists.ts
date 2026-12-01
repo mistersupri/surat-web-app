@@ -26,18 +26,21 @@ function inWhere(actor: Actor, f: LetterInFilter) {
   if (sifat.length) w.add('li.sifat = ANY(?)', sifat);
   const prio = csvList(f.prioritas);
   if (prio.length) w.add('li.prioritas = ANY(?)', prio);
+  const jenis = csvList(f.jenis);
+  if (jenis.length) w.add('li.jenis = ANY(?)', jenis);
+  if (f.klasifikasi) w.add('upper(li.kode_klasifikasi) = upper(?)', f.klasifikasi);
   if (f.from) w.add('li.tgl_diterima >= ?', f.from);
   if (f.to) w.add('li.tgl_diterima <= ?', f.to);
   if (f.unit) w.add(`EXISTS (SELECT 1 FROM dispositions d LEFT JOIN users du ON du.id=d.to_user_id WHERE d.letter_in_id=li.id AND d.status<>'DIKEMBALIKAN' AND COALESCE(du.unit_id,d.to_unit_id)=?)`, f.unit);
   if (f.pic) w.add(`(EXISTS (SELECT 1 FROM tasks t WHERE t.letter_in_id=li.id AND t.pic_user_id=?) OR EXISTS (SELECT 1 FROM dispositions d WHERE d.letter_in_id=li.id AND d.to_user_id=? AND d.status<>'DIKEMBALIKAN'))`, f.pic);
-  if (f.q) w.add('(li.no_agenda ILIKE ? OR li.no_surat ILIKE ? OR li.perihal ILIKE ? OR li.asal ILIKE ? OR li.instansi ILIKE ?)', like(f.q));
+  if (f.q) w.add('(li.no_agenda ILIKE ? OR li.no_surat ILIKE ? OR li.perihal ILIKE ? OR li.asal ILIKE ? OR li.instansi ILIKE ? OR li.unit_kerja ILIKE ?)', like(f.q));
   if (f.antrian === 'belum_diteruskan') w.raw(`li.status = 'DITERIMA'`);
   if (f.antrian === 'terlambat') w.raw(`${OPEN_IN} AND ${DL} < current_date`);
   if (f.antrian === 'mendekati') w.raw(`${OPEN_IN} AND ${DL} BETWEEN current_date AND current_date + 2`);
   return w;
 }
 const IN_SORTS = { tgl: 'li.tgl_diterima', agenda: 'li.id', perihal: 'li.perihal', asal: 'li.asal', status: 'li.status', tenggat: DL, sifat: 'li.sifat' };
-const IN_COLS = `li.id,li.no_agenda,li.no_surat,li.tgl_surat,li.tgl_diterima,li.asal,li.instansi,li.perihal,li.sifat,li.prioritas,li.status,li.sla_due,
+const IN_COLS = `li.id,li.no_agenda,li.no_surat,li.tgl_surat,li.tgl_diterima,li.asal,li.instansi,li.unit_kerja,li.perihal,li.jenis,li.kode_klasifikasi,li.sifat,li.prioritas,li.status,li.sla_due,
   (SELECT array_agg(d.deadline) FROM dispositions d WHERE d.letter_in_id=li.id AND d.status IN ('BARU','DITERIMA')) AS deadlines,
   (SELECT string_agg(DISTINCT COALESCE(u.nama, un.nama), ', ') FROM dispositions d
      LEFT JOIN users u ON u.id=d.to_user_id LEFT JOIN units un ON un.id=d.to_unit_id
@@ -140,16 +143,18 @@ function outWhere(actor: Actor, f: LetterOutFilter) {
   const st = csvList(f.status);
   if (st.length) w.add('lo.status = ANY(?)', st);
   if (f.mine) w.add('lo.created_by=?', actor.id);
-  if (f.jenis) w.add('lo.jenis = ?', f.jenis);
+  const jenis = csvList(f.jenis);
+  if (jenis.length) w.add('lo.jenis = ANY(?)', jenis);
+  if (f.klasifikasi) w.add('upper(lo.kode_klasifikasi) = upper(?)', f.klasifikasi);
   if (f.from) w.add('lo.tgl_surat >= ?', f.from);
   if (f.to) w.add('lo.tgl_surat <= ?', f.to);
   // Belum lengkap: belum bernomor atau belum ada pindaian surat bertanda tangan.
   if (f.antrian === 'belum_lengkap') w.raw(`(lo.nomor_surat IS NULL OR NOT EXISTS (SELECT 1 FROM attachments a WHERE a.letter_out_id=lo.id AND a.kategori='TTD'))`);
-  if (f.q) w.add('(lo.no_agenda ILIKE ? OR lo.nomor_surat ILIKE ? OR lo.perihal ILIKE ? OR lo.tujuan ILIKE ?)', like(f.q));
+  if (f.q) w.add('(lo.no_agenda ILIKE ? OR lo.nomor_surat ILIKE ? OR lo.perihal ILIKE ? OR lo.tujuan ILIKE ? OR lo.instansi ILIKE ? OR lo.unit_kerja ILIKE ?)', like(f.q));
   return w;
 }
 const OFROM = 'FROM letters_out lo JOIN users u ON u.id=lo.created_by LEFT JOIN letters_in li ON li.id=lo.letter_in_id';
-const OCOLS = 'lo.id,lo.no_agenda,lo.nomor_surat,lo.jenis,lo.perihal,lo.tujuan,lo.status,lo.tgl_surat,lo.created_at,lo.letter_in_id,u.nama AS pembuat,li.no_agenda AS asal_agenda';
+const OCOLS = 'lo.id,lo.no_agenda,lo.nomor_surat,lo.kode_klasifikasi,lo.jenis,lo.perihal,lo.tujuan,lo.instansi,lo.unit_kerja,lo.status,lo.tgl_surat,lo.created_at,lo.letter_in_id,u.nama AS pembuat,li.no_agenda AS asal_agenda';
 const O_SORTS = { dibuat: 'lo.id', tgl: 'lo.tgl_surat', perihal: 'lo.perihal', tujuan: 'lo.tujuan', status: 'lo.status', nomor: 'lo.nomor_surat', agenda: 'lo.id' };
 
 export const letterOutQueries = (db: Db): ListQueries<LetterOutFilter, LetterOutListRow> => ({

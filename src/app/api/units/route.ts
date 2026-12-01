@@ -7,7 +7,7 @@ export const GET = route(async ({ deps, ctx, query }) => {
     const t = await admin.exportUnits(deps, ctx);
     return exportTable(query.format, 'unit-kerja', 'Daftar Unit Kerja', t.columns, t.rows);
   }
-  return admin.listUnits(deps);
+  return admin.listUnits(deps, query);
 });
 
 export const POST = route(async ({ deps, ctx, body }) => created(await admin.createUnit(deps, ctx, (await body()).fields)));

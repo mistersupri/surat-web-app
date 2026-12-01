@@ -3,12 +3,12 @@ import {
   agendaNumbers, completionChecks, effectiveDeadline, holdsDisposition, indicatorFor, isFinished, KATEGORI_IN, letterInAbilities,
   PRIORITAS, PRIORITAS_DISPOSISI, STATUS_IN, stagesFor,
 } from '@/domain/letter-in';
-import { can, is } from '@/domain/roles';
+import { can, is, type Actor } from '@/domain/roles';
 import { DEFAULT_SLA, slaDue, type SlaConfig } from '@/domain/sla';
-import { formatTrackCode, newTrackCode } from '@/domain/tracking';
+import { formatTrackCode, newTrackCode, TRACK_EXPIRY_DAYS } from '@/domain/tracking';
 import { dateStr, int, oneOf, str, today } from '@/domain/validation';
 import { auditFor, runBulk, runRows, type Ctx, type Deps } from './context';
-import { refValue } from './reference';
+import { klasifikasiValue, refValue } from './reference';
 import type { IncomingFile, LetterInFilter, Repos } from './ports';
 import { loadLetterIn, mentionedUsernames, recomputeStatus, saveAttachment } from './shared';
 
@@ -20,7 +20,7 @@ const slaConfig = async (r: Repos) => (await r.settings.get<SlaConfig>('sla')) |
 
 export function parseLetterInFilter(q: Record<string, string | undefined>): LetterInFilter {
   return {
-    status: q.status, sifat: q.sifat, prioritas: q.prioritas, q: q.q?.slice(0, 100),
+    status: q.status, sifat: q.sifat, prioritas: q.prioritas, jenis: q.jenis, klasifikasi: q.klasifikasi?.slice(0, 30), q: q.q?.slice(0, 100),
     from: dateStr(q.from, 'Dari tanggal', { required: false }),
     to: dateStr(q.to, 'Sampai tanggal', { required: false }),
     unit: int(q.unit, 'Unit', { required: false }),
@@ -43,8 +43,8 @@ export async function list(d: Deps, ctx: Ctx, q: Record<string, string | undefin
 export async function exportRows(d: Deps, ctx: Ctx, q: Record<string, string | undefined>) {
   const rows = (await d.uow.read.lettersInQueries.exportRows(ctx.actor, parseLetterInFilter(q), q)).map(decorate);
   return {
-    columns: ['No. Agenda', 'No. Surat', 'Tanggal surat', 'Tanggal diterima', 'Asal', 'Instansi', 'Perihal', 'Sifat', 'Prioritas', 'Status', 'Posisi', 'Tenggat'],
-    rows: rows.map((l) => [l.no_agenda, l.no_surat, l.tgl_surat, l.tgl_diterima, l.asal, l.instansi, l.perihal, l.sifat, l.prioritas, l.statusLabel, l.pic, l.deadline]),
+    columns: ['No. Agenda', 'No. Surat', 'Klasifikasi', 'Tanggal surat', 'Tanggal diterima', 'Asal', 'Instansi', 'Unit kerja', 'Perihal', 'Jenis', 'Sifat', 'Prioritas', 'Status', 'Posisi', 'Tenggat'],
+    rows: rows.map((l) => [l.no_agenda, l.no_surat, l.kode_klasifikasi, l.tgl_surat, l.tgl_diterima, l.asal, l.instansi, l.unit_kerja, l.perihal, l.jenis, l.sifat, l.prioritas, l.statusLabel, l.pic, l.deadline]),
   };
 }
 
@@ -58,6 +58,7 @@ function letterBody(b: Body, { creating }: { creating: boolean }) {
     tgl_surat: dateStr(b.tgl_surat, 'Tanggal surat'),
     asal: str(b.asal, 'Asal surat', { max: 200 }),
     instansi: str(b.instansi, 'Instansi', { max: 200, required: false }),
+    unit_kerja: str(b.unit_kerja, 'Unit kerja pengirim', { max: 200, required: false }),
     alamat: str(b.alamat, 'Alamat pengirim', { max: 400, required: false }),
     perihal: str(b.perihal, 'Perihal', { max: 500 }),
     prioritas: oneOf(b.prioritas || (creating ? 'Normal' : ''), PRIORITAS, 'Prioritas'),
@@ -73,6 +74,7 @@ export async function create(d: Deps, ctx: Ctx, b: Body, files: IncomingFile[]) 
     sifat: await refValue(d.uow.read, 'sifat', b.sifat, 'Sifat surat', 'Biasa'),
     tgl_diterima: dateStr(b.tgl_diterima, 'Tanggal diterima'),
     jenis: await refValue(d.uow.read, 'jenis_surat', str(b.jenis, 'Jenis surat', { max: 60, required: false }), 'Jenis surat', 'Surat Dinas'),
+    kode_klasifikasi: await klasifikasiValue(d.uow.read, b.kode_klasifikasi),
   };
   if (data.tgl_diterima < data.tgl_surat) throw invalid('Tanggal diterima tidak boleh sebelum tanggal surat');
   for (const f of files) d.files.validate(f);
@@ -102,7 +104,7 @@ export function importRows(d: Deps, ctx: Ctx, rows: Record<string, string>[]) {
   if (!can.manageIn(ctx.actor)) throw forbidden();
   return runRows(rows, (x) => create(d, ctx, {
     no_surat: x.nomor_surat || x.no_surat, tgl_surat: x.tanggal_surat, tgl_diterima: x.tanggal_diterima || today(),
-    asal: x.pengirim || x.asal, instansi: x.instansi, alamat: x.alamat, perihal: x.perihal, jenis: x.jenis_surat || x.jenis,
+    asal: x.pengirim || x.asal, instansi: x.instansi, unit_kerja: x.unit_kerja, kode_klasifikasi: x.klasifikasi || x.kode_klasifikasi, alamat: x.alamat, perihal: x.perihal, jenis: x.jenis_surat || x.jenis,
     sifat: x.sifat, prioritas: x.prioritas, lampiran: x.lampiran, catatan: x.catatan,
   }, []));
 }
@@ -112,7 +114,12 @@ export async function update(d: Deps, ctx: Ctx, id: number, b: Body) {
   await d.uow.run(async (r) => {
     const li = await loadLetterIn(r, ctx.actor, id);
     if (!['DITERIMA', 'MENUNGGU_DISPOSISI'].includes(li.status)) throw conflict('Data surat tidak dapat diubah setelah didisposisikan');
-    const data = { ...letterBody(b, { creating: false }), sifat: await refValue(r, 'sifat', b.sifat, 'Sifat surat') };
+    const data = {
+      ...letterBody(b, { creating: false }),
+      sifat: await refValue(r, 'sifat', b.sifat, 'Sifat surat'),
+      jenis: await refValue(r, 'jenis_surat', str(b.jenis, 'Jenis surat', { max: 60, required: false }), 'Jenis surat', li.jenis),
+      kode_klasifikasi: await klasifikasiValue(r, b.kode_klasifikasi),
+    };
     await r.lettersIn.updateMeta(id, { ...data, sla_due: slaDue(await slaConfig(r), data.prioritas, li.tgl_diterima) });
     await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: 'ubah', teks: 'Data surat diperbarui' });
     await auditFor(r, ctx, 'SURAT_MASUK_DIUBAH', 'letter_in', id, data);
@@ -160,10 +167,18 @@ export async function qr(d: Deps, ctx: Ctx, id: number) {
   return { url, dataUrl: await d.qr.toDataUrl(url, 240) };
 }
 
-export async function resolveQr(d: Deps, token: string) {
-  const id = await d.uow.read.lettersIn.idByQrToken(token.slice(0, 64));
-  if (!id) throw notFound('Kode surat tidak dikenal');
-  return { id };
+/**
+ * Tujuan kode QR untuk siapa saja yang memindainya. Pegawai yang sudah masuk dan berhak: langsung ke surat.
+ * Pengunjung lain tidak diminta masuk atau membuat akun: bila pelacakan aktif, diarahkan ke halaman lacak umum
+ * (tahapan saja, tanpa isi surat); selain itu hanya diberi tahu bahwa suratnya tercatat.
+ */
+export async function qrLanding(d: Deps, actor: Actor | null, token: string): Promise<{ to: string } | { tercatat: boolean }> {
+  const row = await d.uow.read.lettersIn.trackByQrToken(token.slice(0, 64));
+  if (!row) return { tercatat: false };
+  if (actor && await d.uow.read.lettersIn.findVisible(actor, row.id)) return { to: `/surat-masuk/${row.id}` };
+  const expired = row.selesai_at && Date.now() - new Date(row.selesai_at).getTime() > TRACK_EXPIRY_DAYS * 86_400_000;
+  if (row.track_enabled && !expired) return { to: `/lacak/${row.track_code}` };
+  return { tercatat: true };
 }
 
 /* ---------- Teruskan ke pimpinan ---------- */

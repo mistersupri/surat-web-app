@@ -152,7 +152,7 @@ function UserDialog({ user, onClose }: { user: UserRow | null; onClose: () => vo
           {(p) => <NativeSelect {...p} value={v.role} disabled={self} onChange={put('role') as never}>{ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</NativeSelect>}
         </Field>
         <Field label="Unit kerja">
-          {(p) => <NativeSelect {...p} value={v.unit_id} onChange={put('unit_id') as never}><option value="">Tanpa unit</option>{units.data?.filter((u) => u.aktif).map((u) => <option key={u.id} value={u.id}>{u.nama}</option>)}</NativeSelect>}
+          {(p) => <NativeSelect {...p} value={v.unit_id} onChange={put('unit_id') as never}><option value="">Tanpa unit</option>{units.data?.filter((u) => u.aktif && u.internal).map((u) => <option key={u.id} value={u.id}>{u.nama}</option>)}</NativeSelect>}
         </Field>
         <Field label="Jabatan">{(p) => <Input {...p} value={v.jabatan} onChange={put('jabatan')} />}</Field>
         <Field label="NIP">{(p) => <Input {...p} inputMode="numeric" value={v.nip} onChange={put('nip')} />}</Field>

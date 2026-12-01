@@ -24,7 +24,7 @@ import { fmtDateTime } from '@/lib/format';
 type Version = TemplateDetail['versions'][number];
 type Open = { kind: 'edit' } | { kind: 'upload' } | { kind: 'fields'; v: Version } | { kind: 'preview'; v: Version } | { kind: 'activate'; v: Version } | null;
 
-const TYPE_LABEL: Record<TemplateField['type'], string> = { text: 'Satu baris', textarea: 'Beberapa baris', rich: 'Teks kaya (tabel, daftar)', date: 'Tanggal' };
+const TYPE_LABEL: Record<Exclude<TemplateField['type'], 'table'>, string> = { text: 'Satu baris', textarea: 'Beberapa baris', rich: 'Teks kaya (tabel, daftar)', date: 'Tanggal' };
 
 export function TemplateDetailPage({ id }: { id: string }) {
   const q = useTemplate(id);
@@ -123,12 +123,26 @@ function FieldsDialog({ id, v, onClose }: { id: number; v: Version; onClose: () 
   const set = (name: string, patch: Partial<TemplateField>) => setFields((fs) => fs.map((f) => (f.name === name ? { ...f, ...patch } : f)));
   return (
     <ActionDialog open onOpenChange={(o) => !o && onClose()} title={`Atur isian versi ${v.versi}`} error={save.error?.message} confirmLabel="Simpan Isian" pending={save.isPending}
-      description="Ubah judul isian yang dilihat pegawai saat mengisi surat. Isian yang diisi otomatis oleh sistem tidak dapat diubah." onConfirm={() => save.mutate()}>
+      description="Ubah judul isian yang dilihat pegawai saat mengisi surat. Isian yang diisi otomatis (nomor, tanggal, tujuan, penanda tangan, dan sejenisnya) tidak perlu diatur." onConfirm={() => save.mutate()}>
       <ol className="flex flex-col gap-4">
         {fields.map((f) => (
           <li key={f.name} className="flex flex-col gap-3 rounded-md border border-border p-4">
-            <p className="flex flex-wrap items-center gap-2"><Stamp>{`{{${f.name}}}`}</Stamp>{(f.sistem || f.bawaan) && <Badge>Diisi otomatis</Badge>}</p>
-            {f.sistem ? <p className="text-muted-foreground">{f.label}</p> : (
+            <p className="flex flex-wrap items-center gap-2">
+              {f.type === 'table' ? <><Badge tone="accent">Tabel berulang</Badge>{(f.columns || []).map((c) => <Stamp key={c.name}>{`{{${c.name}}}`}</Stamp>)}</> : <Stamp>{`{{${f.name}}}`}</Stamp>}
+              {(f.sistem || f.bawaan) && <Badge>Diisi otomatis</Badge>}
+            </p>
+            {f.sistem || f.bawaan ? <p className="text-muted-foreground">{f.bawaan ? 'Diisi dari kolom bawaan formulir Buat Surat (nomor, tanggal, tujuan, perihal, sifat, lampiran, klasifikasi).' : f.label}</p> : f.type === 'table' ? (
+              <>
+                <Field label="Judul tabel" required>{(p) => <Input {...p} value={f.label} onChange={(e) => set(f.name, { label: e.target.value })} />}</Field>
+                <p className="text-sm text-muted-foreground">Baris tabel ini diulang sebanyak data yang diisi pegawai. Kolom nomor diisi 1, 2, 3 bila dikosongkan.</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(f.columns || []).map((c) => (
+                    <Field key={c.name} label={`Judul kolom {{${c.name}}}`}>{(p) => <Input {...p} value={c.label} onChange={(e) => set(f.name, { columns: (f.columns || []).map((x) => (x.name === c.name ? { ...x, label: e.target.value } : x)) })} />}</Field>
+                  ))}
+                </div>
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"><Checkbox checked={f.required} onCheckedChange={(c) => set(f.name, { required: c === true })} /> Wajib diisi</label>
+              </>
+            ) : (
               <>
                 <Field label="Judul isian" required>{(p) => <Input {...p} value={f.label} onChange={(e) => set(f.name, { label: e.target.value })} />}</Field>
                 <Field label="Bentuk isian" required>

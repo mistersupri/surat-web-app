@@ -104,7 +104,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-dvh">
       <aside className="no-print hidden w-64 shrink-0 border-r border-border bg-card lg:block">
         <div className="sticky top-0 flex h-dvh flex-col">
-          <Link href="/" className="flex h-16 items-center px-6 no-underline"><BrandMark /></Link>
+          <Link href="/" className="flex h-16 shrink-0 items-center border-b border-border px-5 no-underline"><BrandMark /></Link>
           <nav aria-label="Menu utama" className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-3">
             {groups.map((g, i) => (
               <div key={g.label || i} className="flex flex-col gap-1">
@@ -130,7 +130,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="no-print sticky top-0 z-40 border-b border-border bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
           <div className="flex h-16 items-center justify-between gap-3 px-4 lg:px-8">
-            <Link href="/" className="no-underline lg:hidden"><BrandMark /></Link>
+            <Link href="/" className="min-w-0 no-underline lg:hidden"><BrandMark size="sm" /></Link>
             <GlobalSearch />
             <div className="flex items-center gap-1">
               <Button asChild variant="ghost" size="icon" className="relative md:hidden"><Link href="/cari" aria-label="Cari surat"><SearchIcon className="size-[18px]" aria-hidden /></Link></Button>

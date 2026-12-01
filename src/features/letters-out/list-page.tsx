@@ -9,6 +9,7 @@ import { BulkBar, SelectAll, SelectRow, useBulkAction, useSelection, type Select
 import { Field } from '@/components/app/form-field';
 import { FilterButtons, SearchForm } from '@/components/app/list-controls';
 import { ExportMenu, FilterPanel, PagerFull, SortHead } from '@/components/app/data-table';
+import { KlasifikasiField } from '@/features/reference/pickers';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
 import { REF_KATEGORI } from '@/domain/reference';
 import { useRefValues } from '@/features/reference/api';
@@ -52,7 +53,7 @@ function OutTable({ rows, sel, ls }: { rows: LetterOutRow[]; sel: Selection | nu
                 <TableCell className="whitespace-nowrap"><Stamp>{l.no_agenda}</Stamp></TableCell>
                 <TableCell className="max-w-md">
                   <Link href={`/surat-keluar/${l.id}`} className="line-clamp-2 font-semibold text-foreground no-underline hover:underline">{l.perihal}</Link>
-                  <span className="block truncate text-muted-foreground">Kepada {l.tujuan}{l.asal_agenda ? ` · balasan ${l.asal_agenda}` : ''}</span>
+                  <span className="block truncate text-muted-foreground">Kepada {[l.tujuan, l.unit_kerja, l.instansi].filter(Boolean).join(', ')}{l.asal_agenda ? ` · balasan ${l.asal_agenda}` : ''}</span>
                 </TableCell>
                 <TableCell className="whitespace-nowrap">{l.nomor_surat || <span className="text-muted-foreground">Belum bernomor</span>}</TableCell>
                 <TableCell className="whitespace-nowrap">{fmtDate(l.tgl_surat)}</TableCell>
@@ -70,7 +71,7 @@ function OutTable({ rows, sel, ls }: { rows: LetterOutRow[]; sel: Selection | nu
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2"><Stamp>{l.no_agenda}</Stamp><StatusOut status={l.status} /></div>
               <Link href={`/surat-keluar/${l.id}`} className="font-semibold text-foreground no-underline">{l.perihal}</Link>
-              <p className="truncate text-sm text-muted-foreground">Kepada {l.tujuan}</p>
+              <p className="truncate text-sm text-muted-foreground">Kepada {[l.tujuan, l.instansi].filter(Boolean).join(', ')}</p>
               <p className="text-sm text-muted-foreground">{l.nomor_surat || 'Belum bernomor'} · {fmtDate(l.tgl_surat)}</p>
             </div>
           </li>
@@ -87,9 +88,9 @@ export function LettersOutPage() {
   const ls = useListState<View>('semua', { sort: 'dibuat', dir: 'desc' });
   const { view, q, page, size, sort, dir, filters, set } = ls;
   const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
-  const apiParams = { ...PARAMS[view], q, page, pageSize: size, sort, dir, from: filters.dari, to: filters.sampai, jenis: filters.jenis };
+  const apiParams = { ...PARAMS[view], q, page, pageSize: size, sort, dir, from: filters.dari, to: filters.sampai, jenis: filters.jenis, klasifikasi: filters.klasifikasi };
   const query = useLettersOut(apiParams);
-  const [f, setF] = useState({ dari: '', sampai: '', jenis: '', ...filters });
+  const [f, setF] = useState({ dari: '', sampai: '', jenis: '', klasifikasi: '', ...filters });
   const rows = query.data?.items || [];
   const bulkable = can.writeOut(user);
   const metodeKirim = useRefValues('metode_kirim', METODE_KIRIM);
@@ -120,10 +121,11 @@ export function LettersOutPage() {
           <FilterButtons label="Tampilkan surat" options={options} value={view} onChange={(v) => set({ tampil: v })} />
           <div className="flex flex-wrap items-center gap-2">
             <SearchForm value={q} onSearch={(v) => set({ q: v })} label="Cari surat keluar" placeholder="Nomor, perihal, atau tujuan" className="sm:w-80" />
-            <FilterPanel count={ls.filterCount} onReset={() => { setF({ dari: '', sampai: '', jenis: '' }); set({ dari: '', sampai: '', jenis: '' }); }} onApply={() => set({ ...f })}>
+            <FilterPanel count={ls.filterCount} onReset={() => { setF({ dari: '', sampai: '', jenis: '', klasifikasi: '' }); set({ dari: '', sampai: '', jenis: '', klasifikasi: '' }); }} onApply={() => set({ ...f })}>
               <Field label="Tanggal surat dari">{(p) => <Input {...p} type="date" value={f.dari} onChange={(e) => setF({ ...f, dari: e.target.value })} />}</Field>
               <Field label="Sampai tanggal">{(p) => <Input {...p} type="date" value={f.sampai} onChange={(e) => setF({ ...f, sampai: e.target.value })} />}</Field>
               <Field className="sm:col-span-2" label="Jenis surat">{(p) => <NativeSelect {...p} value={f.jenis} onChange={(e) => setF({ ...f, jenis: e.target.value })}><option value="">Semua jenis</option>{jenisList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+              <KlasifikasiField className="sm:col-span-2" value={f.klasifikasi} onChange={(v) => setF({ ...f, klasifikasi: v })} hint="Kosongkan untuk semua klasifikasi." />
             </FilterPanel>
           </div>
         </div>

@@ -66,7 +66,7 @@ export function parseDate(text: string): string | null {
 }
 
 /** Ambang keyakinan di bawah mana isian diminta diperiksa. Angka dan tanggal lebih ketat karena salah satu digit mengubah artinya. */
-const REVIEW_BELOW: Record<string, number> = { no_surat: 92, tgl_surat: 90, lampiran: 88 };
+const REVIEW_BELOW: Record<string, number> = { no_surat: 92, nomor_surat: 92, tgl_surat: 90, lampiran: 88 };
 export const needsReview = (field: string, conf: number) => conf < (REVIEW_BELOW[field] ?? 85);
 
 /** Cocokkan kata ke sifat surat baku (Biasa, Segera, Penting, Rahasia). Mengembalikan null bila terlalu jauh. */
@@ -78,7 +78,7 @@ export function normalizeSifat(word: string): string | null {
 }
 
 const KEY = {
-  nomor: /^\s*(nomor|nomer|no)\s*[:;.,]?\s*(.*)$/i,
+  nomor: /^\s*(nomor|nomer|no)\b\s*[:;.,]?\s*(.*)$/i,
   sifat: /^\s*(sifat|sitat)\s*[:;.,]?\s*(.*)$/i,
   lampiran: /^\s*(lampiran|lamp|lamplran)\s*[:;.,]?\s*(.*)$/i,
   perihal: /^\s*(perihal|prihal|perihai|hal)\s*[:;.,]\s*(.*)$/i,
@@ -117,7 +117,8 @@ export function parseLetter(lines: Line[]): { fields: Record<string, ParsedField
   const L = lines.map((l) => ({ text: squash(l.text || ''), conf: l.conf ?? 0 })).filter((l) => l.text);
   const fields: Record<string, ParsedField> = {};
   const put = (k: string, value: string | null | undefined, conf: number) => { if (value != null && value !== '') fields[k] = { value, conf: Math.round(conf), review: conf < (REVIEW_BELOW[k] ?? 85) }; };
-  const bodyStart = L.findIndex((l) => /^(yth|yang terhormat|kepada)/i.test(l.text));
+  // "Kepada :" bertitik dua adalah baris kepala nota dinas, bukan awal alamat tujuan.
+  const bodyStart = L.findIndex((l) => /^(yth|yang terhormat|kepada(?!\s*[:;]))/i.test(l.text));
   const head = L.slice(0, bodyStart > 0 ? bodyStart : Math.min(L.length, 30));
 
   let iNomor = -1;
@@ -216,5 +217,77 @@ export function parseLetter(lines: Line[]): { fields: Record<string, ParsedField
   put('perihal_default', '', 0);
   delete fields.perihal_default;
   const required = ['no_surat', 'tgl_surat', 'asal', 'perihal'];
+  return { fields, missing: required.filter((k) => !fields[k]) };
+}
+
+/* ---------- Jenis surat dan surat keluar ---------- */
+
+/** Judul surat di bagian atas halaman menentukan jenisnya. Urutan penting: yang lebih khusus lebih dahulu. */
+const JENIS_JUDUL: [RegExp, string][] = [
+  [/\bnota\s+dinas\b/i, 'Nota Dinas'],
+  [/\bsurat\s+tugas\b/i, 'Surat Tugas'],
+  [/\bsurat\s+perintah\b/i, 'Surat Perintah'],
+  [/\bsurat\s+edaran\b/i, 'Surat Edaran'],
+  [/\bsurat\s+keputusan\b|^\s*keputusan\b/i, 'Surat Keputusan'],
+  [/\bsurat\s+keterangan\b/i, 'Surat Keterangan'],
+  [/\bsurat\s+pengantar\b/i, 'Surat Pengantar'],
+  [/\bsurat\s+undangan\b|^\s*undangan\s*$/i, 'Undangan'],
+  [/\bsurat\s+pemberitahuan\b|^\s*pemberitahuan\s*$/i, 'Pemberitahuan'],
+  [/\blaporan\b/i, 'Laporan'],
+];
+
+/**
+ * Jenis surat dari judulnya (NOTA DINAS, SURAT TUGAS, ...). Hanya baris-baris awal yang diperiksa, agar kata
+ * "laporan" di isi surat tidak dianggap judul. Tanpa judul khusus: null (formulir memakai Surat Dinas).
+ */
+export function detectJenis(lines: string[]): string | null {
+  for (const raw of lines.slice(0, 18)) {
+    const t = squash(raw);
+    if (!t || t.length > 60) continue;
+    for (const [re, jenis] of JENIS_JUDUL) if (re.test(t)) return jenis;
+  }
+  return null;
+}
+
+const NIP = /^\s*nip\.?\s*[:.]?\s*[\d\s]{8,}/i;
+
+/**
+ * Surat keluar (surat kantor sendiri yang sudah ditandatangani): nomor, tanggal, perihal, sifat, lampiran seperti surat
+ * masuk, ditambah tujuan (Yth./Kepada) dan nama penanda tangan (baris di atas NIP).
+ */
+export function parseOutgoing(lines: Line[]): { fields: Record<string, ParsedField>; missing: string[] } {
+  const base = parseLetter(lines);
+  const L = lines.map((l) => ({ text: squash(l.text || ''), conf: l.conf ?? 0 })).filter((l) => l.text);
+  const fields: Record<string, ParsedField> = {};
+  const put = (k: string, value: string | null | undefined, conf: number) => { if (value) fields[k] = { value, conf: Math.round(conf), review: conf < (REVIEW_BELOW[k] ?? 85) }; };
+  for (const k of ['tgl_surat', 'perihal', 'sifat', 'lampiran'] as const) if (base.fields[k]) fields[k] = base.fields[k];
+  if (base.fields.no_surat) fields.nomor_surat = base.fields.no_surat;
+
+  // Tujuan: "Kepada : Kepala Dinas ..." (nota dinas) atau blok "Yth." sampai "di".
+  const kepada = L.findIndex((l) => /^\s*kepada\s*[:;]\s*\S/i.test(l.text));
+  if (kepada >= 0) {
+    put('tujuan', L[kepada].text.replace(/^\s*kepada\s*[:;]\s*/i, '').replace(/[,;]+$/, ''), L[kepada].conf);
+  } else {
+    const yth = L.findIndex((l) => /^\s*(yth\.?|yang terhormat)/i.test(l.text));
+    if (yth >= 0) {
+      const parts: string[] = [];
+      const confs: number[] = [];
+      const first = L[yth].text.replace(/^\s*(yth\.?|yang terhormat)\s*/i, '').trim();
+      if (first) { parts.push(first); confs.push(L[yth].conf); }
+      for (let j = yth + 1; j < Math.min(L.length, yth + 4) && parts.length < 2; j++) {
+        if (/^\s*di\b/i.test(L[j].text) || /^\s*(dengan hormat|sehubungan|bersama ini)/i.test(L[j].text)) break;
+        parts.push(L[j].text); confs.push(L[j].conf);
+      }
+      if (parts.length) put('tujuan', parts.join(' ').replace(/[,;]+$/, ''), avg(confs) * 0.95);
+    }
+  }
+
+  // Penanda tangan: nama pada baris tepat di atas NIP.
+  const nip = L.findIndex((l) => NIP.test(l.text));
+  if (nip > 0) put('penandatangan', L[nip - 1].text.replace(/[,;]+$/, ''), L[nip - 1].conf);
+
+  const jenis = detectJenis(L.map((l) => l.text));
+  if (jenis) put('jenis', jenis, 90);
+  const required = ['nomor_surat', 'tgl_surat', 'perihal', 'tujuan'];
   return { fields, missing: required.filter((k) => !fields[k]) };
 }

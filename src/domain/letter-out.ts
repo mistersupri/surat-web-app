@@ -18,11 +18,51 @@ export const METODE_KIRIM = ['Surat resmi', 'Email', 'WhatsApp', 'Tatap muka', '
 /** Tanda tempat nomor pada surat yang dibuat dari template sebelum nomornya diketahui. */
 export const PLACEHOLDER_NOMOR = '[nomor surat]';
 
-/** Field template yang diisi dari kolom bawaan formulir Buat Surat, bukan dari daftar field template. */
-export const BAWAAN = new Set(['perihal', 'hal', 'nama_penerima', 'kepada', 'tanggal']);
+/**
+ * Placeholder yang diisi dari kolom bawaan formulir Buat Surat, bukan dari daftar isian template. Nama lain yang lazim
+ * di template kantor ikut dikenali, sehingga template seperti {{tujuan_surat}}, {{tanggal_surat}}, dan
+ * {{nomor_klasifikasi}} langsung terisi tanpa diatur ulang.
+ */
+export const BAWAAN_ALIAS = {
+  perihal: 'perihal', hal: 'perihal',
+  nama_penerima: 'kepada', kepada: 'kepada', tujuan: 'kepada', tujuan_surat: 'kepada', yth: 'kepada',
+  instansi_tujuan: 'instansi', nama_instansi_tujuan: 'instansi',
+  unit_tujuan: 'unit', unit_kerja_tujuan: 'unit',
+  tempat_tujuan: 'tempat', alamat_tujuan: 'tempat', di: 'tempat',
+  tanggal: 'tanggal', tanggal_surat: 'tanggal', tgl_surat: 'tanggal',
+  sifat: 'sifat', sifat_surat: 'sifat',
+  lampiran: 'lampiran', jumlah_lampiran: 'lampiran',
+  nomor_klasifikasi: 'kode', kode_klasifikasi: 'kode', klasifikasi: 'kode',
+  nomor_urut: 'urut',
+} as const;
+export type BawaanKey = (typeof BAWAAN_ALIAS)[keyof typeof BAWAAN_ALIAS];
+export const BAWAAN = new Set<string>(Object.keys(BAWAAN_ALIAS));
+/** Placeholder yang diisi sistem: nomor lengkap, identitas kantor, dan penanda tangan (dengan nama lain yang lazim). */
+export const SISTEM_FIELDS = new Set([
+  'nomor_surat', 'nomor', 'kop_instansi', 'kop_alamat', 'kota',
+  'penandatangan', 'penandatangan_nama', 'penandatangan_jabatan', 'penandatangan_nip', 'penandatangan_pangkat',
+  'nama_penandatangan', 'jabatan_penandatangan', 'nip_penandatangan', 'pangkat_penandatangan',
+]);
+/** Kolom tabel berulang (mis. daftar siswa): `auto` untuk kolom nomor urut yang diisi otomatis. */
+export interface TableColumn { name: string; label: string; auto?: boolean }
+export interface TemplateField {
+  name: string; label: string; type: 'text' | 'textarea' | 'rich' | 'date' | 'table'; required: boolean; sistem?: boolean; bawaan?: boolean;
+  /** Hanya untuk type "table": kolom baris yang diulang. */
+  columns?: TableColumn[];
+}
+/** Isian yang diisi formulir bawaan atau sistem (tidak tampil sebagai isian template). Ditentukan dari nama agar berlaku juga untuk template lama. */
+export const isAutoField = (f: Pick<TemplateField, 'name' | 'type' | 'sistem'>) => f.type !== 'table' && (BAWAAN.has(f.name) || SISTEM_FIELDS.has(f.name) || Boolean(f.sistem));
+export const withBawaan = (fields: TemplateField[]) => fields.map((f) => ({ ...f, bawaan: f.type !== 'table' && BAWAAN.has(f.name), sistem: f.type !== 'table' && (SISTEM_FIELDS.has(f.name) || Boolean(f.sistem)) }));
 
-export interface TemplateField { name: string; label: string; type: 'text' | 'textarea' | 'rich' | 'date'; required: boolean; sistem?: boolean; bawaan?: boolean }
-export const withBawaan = (fields: TemplateField[]) => fields.map((f) => ({ ...f, bawaan: BAWAAN.has(f.name) }));
+/** Baris tabel isian dari nilai tersimpan (JSON). Nilai rusak dianggap kosong. */
+export function tableRows(raw: string | null | undefined): Record<string, string>[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').map((x) => Object.fromEntries(Object.entries(x).map(([k, y]) => [k, String(y ?? '')]))) : [];
+  } catch { return []; }
+}
+const tableEmpty = (raw: string | undefined) => tableRows(raw).every((r) => Object.values(r).every((v) => !v.trim()));
 
 export interface LetterOut {
   id: number;
@@ -34,6 +74,11 @@ export interface LetterOut {
   sifat: string;
   perihal: string;
   tujuan: string;
+  /** Instansi dan unit kerja tujuan (unit kerja adalah bagian dari instansi). */
+  instansi: string | null;
+  unit_kerja: string | null;
+  /** Kode klasifikasi arsip (Kepgub), bagian dari nomor surat. */
+  kode_klasifikasi: string | null;
   lampiran: string | null;
   catatan: string | null;
   fields: Record<string, string>;
@@ -69,15 +114,23 @@ export const isOwnerOut = owner;
 export function cleanFields(fields: TemplateField[], input: Record<string, unknown> | null | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const f of fields) {
-    if (f.sistem || BAWAAN.has(f.name)) continue;
+    if (isAutoField(f)) continue;
     const v = input?.[f.name];
+    if (f.type === 'table') {
+      // Paling banyak 500 baris, setiap sel 2000 huruf; hanya kolom yang dikenal template.
+      const cols = (f.columns || []).map((c) => c.name);
+      const rows = tableRows(typeof v === 'string' ? v : JSON.stringify(v ?? [])).slice(0, 500)
+        .map((r) => Object.fromEntries(cols.map((c) => [c, (r[c] || '').slice(0, 2000)])));
+      out[f.name] = JSON.stringify(rows);
+      continue;
+    }
     out[f.name] = v == null ? '' : String(v).slice(0, f.type === 'rich' ? RICH_MAX : 4000);
   }
   return out;
 }
-
 export const missingRequired = (fields: TemplateField[], values: Record<string, string>) =>
-  fields.filter((f) => f.required && !f.sistem && !BAWAAN.has(f.name) && richIsEmpty(values[f.name])).map((f) => f.label);
+  fields.filter((f) => f.required && !isAutoField(f) && (f.type === 'table' ? tableEmpty(values[f.name]) : richIsEmpty(values[f.name]))).map((f) => f.label);
+
 
 export const ROMAWI = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
@@ -85,12 +138,12 @@ export interface NumberingConfig { format: string; kode_default: string; digits:
 export const DEFAULT_NUMBERING: NumberingConfig = { format: '{kode}/{urut}/{unit}/{bulan_romawi}/{tahun}', kode_default: '000', digits: 3 };
 
 /** Susun nomor surat dari pola. Urutan (urut) diberikan oleh penyedia urutan atomik. */
-export function formatNomor(cfg: NumberingConfig, p: { kode: string | null; urut: number; unit: string; tglSurat: string }) {
+export function formatNomor(cfg: NumberingConfig, p: { kode: string | null; urut: number; unit: string; tglSurat: string; urutText?: string }) {
   const year = p.tglSurat.slice(0, 4);
   const month = Number(p.tglSurat.slice(5, 7));
   return cfg.format
     .replaceAll('{kode}', p.kode || cfg.kode_default)
-    .replaceAll('{urut}', String(p.urut).padStart(cfg.digits, '0'))
+    .replaceAll('{urut}', p.urutText ?? String(p.urut).padStart(cfg.digits, '0'))
     .replaceAll('{unit}', p.unit || '')
     .replaceAll('{bulan_romawi}', ROMAWI[month - 1])
     .replaceAll('{bulan}', String(month).padStart(2, '0'))
@@ -98,3 +151,16 @@ export function formatNomor(cfg: NumberingConfig, p: { kode: string | null; urut
 }
 
 export const outAgenda = (year: string, seq: number) => `SK-${year}-${String(seq).padStart(6, '0')}`;
+
+/** Pengganti nomor urut yang belum ada. */
+export const NOMOR_KOSONG = '……';
+/**
+ * Nomor surat dari pola kantor untuk surat yang dibuat dari template. `urut` boleh teks (mis. e-0779) dan boleh
+ * kosong (diganti titik-titik agar diisi tangan setelah dicetak).
+ */
+export function nomorDraft(cfg: NumberingConfig, p: { urut: string; kode: string | null; unit: string; tglSurat: string }) {
+  const urut = p.urut.trim();
+  const mark = '\u0000URUT\u0000';
+  return formatNomor({ ...cfg, digits: 0 }, { kode: p.kode, urut: 0, unit: p.unit, tglSurat: p.tglSurat, urutText: mark })
+    .replace(mark, /^\d+$/.test(urut) ? urut.padStart(cfg.digits, '0') : urut || NOMOR_KOSONG);
+}

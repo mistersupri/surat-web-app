@@ -76,15 +76,25 @@ export const sessionsRepo = (db: Db): SessionsRepo => ({
   deleteExpired: async () => { await db.q('DELETE FROM sessions WHERE expires_at < now()'); },
 });
 
+/** Unit milik kantor sendiri: dipakai untuk pengguna dan disposisi. Unit instansi lain hanya untuk alamat surat. */
+const INTERNAL = '(un.instansi_id IS NULL OR EXISTS (SELECT 1 FROM instansi i WHERE i.id=un.instansi_id AND i.milik_sendiri))';
+
 export const unitsRepo = (db: Db): UnitsRepo => ({
-  list: () => db.all('SELECT un.*, (SELECT count(*) FROM users u WHERE u.unit_id=un.id AND u.aktif) AS jumlah_pengguna FROM units un ORDER BY un.nama'),
-  isActive: async (id) => Boolean(await db.one('SELECT 1 FROM units WHERE id=$1 AND aktif', [id])),
+  list: (instansiId) => db.all(
+    `SELECT un.*, i.nama AS instansi_nama, ${INTERNAL} AS internal,
+            (SELECT count(*)::int FROM users u WHERE u.unit_id=un.id AND u.aktif) AS jumlah_pengguna
+       FROM units un LEFT JOIN instansi i ON i.id=un.instansi_id
+      WHERE ($1::int IS NULL OR un.instansi_id=$1) ORDER BY ${INTERNAL} DESC, lower(i.nama), lower(un.nama)`, [instansiId ?? null]),
+  isActive: async (id) => Boolean(await db.one(`SELECT 1 FROM units un WHERE un.id=$1 AND un.aktif AND ${INTERNAL}`, [id])),
+  isInternal: async (id) => Boolean(await db.one(`SELECT 1 FROM units un WHERE un.id=$1 AND ${INTERNAL}`, [id])),
   name: async (id) => (await db.one<{ nama: string }>('SELECT nama FROM units WHERE id=$1', [id]))?.nama ?? '',
-  codeExists: async (kode) => Boolean(await db.one('SELECT 1 FROM units WHERE kode=$1', [kode])),
-  insert: async (nama, kode) => (await db.one<{ id: number }>('INSERT INTO units(nama,kode) VALUES($1,$2) RETURNING id', [nama, kode]))!.id,
-  update: async (id, nama, aktif) => Boolean(await db.one('UPDATE units SET nama=$1, aktif=$2 WHERE id=$3 RETURNING id', [nama, aktif, id])),
+  codeExists: async (kode) => Boolean(await db.one('SELECT 1 FROM units WHERE upper(kode)=upper($1)', [kode])),
+  insert: async (nama, kode, instansiId) => (await db.one<{ id: number }>('INSERT INTO units(nama,kode,instansi_id) VALUES($1,$2,$3) RETURNING id', [nama, kode, instansiId]))!.id,
+  update: async (id, nama, aktif, instansiId) => Boolean(await db.one('UPDATE units SET nama=$1, aktif=$2, instansi_id=$3 WHERE id=$4 RETURNING id', [nama, aktif, instansiId, id])),
   ensure: async (kode, nama) => { await db.q('INSERT INTO units(kode,nama) VALUES($1,$2) ON CONFLICT (kode) DO NOTHING', [kode, nama]); },
-  idByCode: async (kode) => (await db.one<{ id: number }>('SELECT id FROM units WHERE kode=$1', [kode]))?.id ?? null,
+  idByCode: async (kode) => (await db.one<{ id: number }>('SELECT id FROM units WHERE upper(kode)=upper($1)', [kode]))?.id ?? null,
+  idByName: async (instansiId, nama) => (await db.one<{ id: number }>('SELECT id FROM units WHERE instansi_id=$1 AND lower(nama)=lower($2)', [instansiId, nama.trim()]))?.id ?? null,
+  adoptOrphans: async (instansiId) => { await db.q('UPDATE units SET instansi_id=$1 WHERE instansi_id IS NULL', [instansiId]); },
 });
 
 export const settingsRepo = (db: Db): SettingsRepo => ({
