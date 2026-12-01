@@ -18,6 +18,8 @@ import { Deadline, Stamp, StatusIn } from '@/components/app/status';
 import { useListState, type ListState } from '@/components/app/use-list-state';
 import { useUser } from '@/components/app/user-context';
 import { can } from '@/domain/roles';
+import { REF_KATEGORI } from '@/domain/reference';
+import { KlasifikasiField } from '@/features/reference/pickers';
 import { fmtDate } from '@/lib/format';
 import { useLettersIn, KEYS, type LetterInRow } from './api';
 import { checkDispose, DisposeFields, emptyDispose } from './dialogs';
@@ -35,7 +37,7 @@ function paramsFor(view: View, role: string): Record<string, string> {
 }
 
 const position = (l: LetterInRow) => l.pic || (l.status === 'DITERIMA' ? 'Tata Usaha' : l.status === 'MENUNGGU_DISPOSISI' ? 'Pimpinan' : '-');
-const from = (l: LetterInRow) => `${l.asal}${l.instansi ? `, ${l.instansi}` : ''}`;
+const from = (l: LetterInRow) => [l.asal, l.unit_kerja, l.instansi].filter(Boolean).join(', ');
 
 /** Tabel di layar lebar (pindai banyak surat sekaligus), kartu ringkas di ponsel. */
 function LetterTable({ rows, sel, ls }: { rows: LetterInRow[]; sel: Selection | null; ls: ListState }) {
@@ -61,7 +63,7 @@ function LetterTable({ rows, sel, ls }: { rows: LetterInRow[]; sel: Selection | 
                 <TableCell className="whitespace-nowrap"><Stamp>{l.no_agenda}</Stamp></TableCell>
                 <TableCell className="max-w-sm">
                   <Link href={`/surat-masuk/${l.id}`} className="line-clamp-2 font-semibold text-foreground no-underline hover:underline">{l.perihal}</Link>
-                  <span className="block truncate text-muted-foreground">{from(l)}{l.sifat !== 'Biasa' ? ` · ${l.sifat}` : ''}</span>
+                  <span className="block truncate text-muted-foreground">{from(l)} · {l.jenis}{l.sifat !== 'Biasa' ? ` · ${l.sifat}` : ''}</span>
                 </TableCell>
                 <TableCell className="whitespace-nowrap">{fmtDate(l.tgl_diterima)}</TableCell>
                 <TableCell><StatusIn status={l.status} /></TableCell>
@@ -91,14 +93,15 @@ function LetterTable({ rows, sel, ls }: { rows: LetterInRow[]; sel: Selection | 
 
 type Bulk = 'teruskan' | 'arsip' | 'disposisi' | null;
 
-const EMPTY_F = { dari: '', sampai: '', sifat: '', prioritas: '' };
+const EMPTY_F = { dari: '', sampai: '', sifat: '', prioritas: '', jenis: '', klasifikasi: '' };
 
 export function LettersInPage() {
   const user = useUser();
   const ls = useListState<View>('semua', { sort: 'agenda', dir: 'desc' });
   const { view, q, page, size, sort, dir, filters, set } = ls;
   const sifatList = useRefValues('sifat', ['Biasa', 'Segera', 'Penting', 'Rahasia']);
-  const apiParams = { ...paramsFor(view, user.role), q, page, pageSize: size, sort, dir, from: filters.dari, to: filters.sampai, sifat: filters.sifat, prioritas: filters.prioritas };
+  const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
+  const apiParams = { ...paramsFor(view, user.role), q, page, pageSize: size, sort, dir, from: filters.dari, to: filters.sampai, sifat: filters.sifat, prioritas: filters.prioritas, jenis: filters.jenis, klasifikasi: filters.klasifikasi };
   const query = useLettersIn(apiParams);
   const rows = query.data?.items || [];
   const bulkable = can.manageIn(user) || can.dispose(user);
@@ -128,17 +131,19 @@ export function LettersInPage() {
           <FilterButtons label="Tampilkan surat" options={options} value={view} onChange={(v) => set({ tampil: v })} />
           <div className="flex flex-wrap items-center gap-2">
             <SearchForm value={q} onSearch={(v) => set({ q: v })} label="Cari surat masuk" placeholder="Nomor, perihal, atau pengirim" className="sm:w-80" />
-            <FilterPanel count={ls.filterCount} onReset={() => { setF(EMPTY_F); set({ dari: '', sampai: '', sifat: '', prioritas: '' }); }} onApply={() => set({ ...f })}>
+            <FilterPanel count={ls.filterCount} onReset={() => { setF(EMPTY_F); set({ ...EMPTY_F }); }} onApply={() => set({ ...f })}>
               <Field label="Diterima dari tanggal">{(p) => <Input {...p} type="date" value={f.dari} onChange={(e) => setF({ ...f, dari: e.target.value })} />}</Field>
               <Field label="Sampai tanggal">{(p) => <Input {...p} type="date" value={f.sampai} onChange={(e) => setF({ ...f, sampai: e.target.value })} />}</Field>
               <Field label="Sifat">{(p) => <NativeSelect {...p} value={f.sifat} onChange={(e) => setF({ ...f, sifat: e.target.value })}><option value="">Semua sifat</option>{sifatList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
               <Field label="Prioritas">{(p) => <NativeSelect {...p} value={f.prioritas} onChange={(e) => setF({ ...f, prioritas: e.target.value })}><option value="">Semua prioritas</option>{PRIORITAS.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+              <Field label="Jenis surat">{(p) => <NativeSelect {...p} value={f.jenis} onChange={(e) => setF({ ...f, jenis: e.target.value })}><option value="">Semua jenis</option>{jenisList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+              <KlasifikasiField value={f.klasifikasi} onChange={(v) => setF({ ...f, klasifikasi: v })} hint="Kosongkan untuk semua klasifikasi." />
             </FilterPanel>
           </div>
         </div>
         <Async q={query} isEmpty={(d) => d.items.length === 0} loadingLabel="Memuat daftar surat…"
           empty={<div className="p-4">{q || view !== 'semua' || ls.filterCount
-            ? <Empty title="Tidak ada surat yang cocok" text="Coba kata lain, atau hapus filter." action={<Button variant="outline" size="sm" onClick={() => { setF(EMPTY_F); set({ tampil: 'semua', q: '', dari: '', sampai: '', sifat: '', prioritas: '' }); }}>Tampilkan semua</Button>} />
+            ? <Empty title="Tidak ada surat yang cocok" text="Coba kata lain, atau hapus filter." action={<Button variant="outline" size="sm" onClick={() => { setF(EMPTY_F); set({ tampil: 'semua', q: '', ...EMPTY_F }); }}>Tampilkan semua</Button>} />
             : <Empty title="Belum ada surat masuk" text={can.manageIn(user) ? 'Catat surat pertama dengan tombol Catat Surat Masuk, atau impor dari Excel.' : 'Surat yang dicatat Tata Usaha akan tampil di sini.'} />}</div>}>
           {(d) => (
             <div className="flex flex-col">

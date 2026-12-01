@@ -154,12 +154,13 @@ test('tanda terima: kode lacak dan QR untuk pengirim, hanya TU yang dapat membuk
 
 test('buat surat: hasil template ditampilkan dan diunduh tanpa menyimpan apa pun', async () => {
   const tpls = await kasi.get('/api/templates');
-  const t = await kasi.get(`/api/templates/${tpls[0].id}`);
+  const t = await kasi.get(`/api/templates/${tpls.find((x: any) => x.kode === 'pengantar').id}`);
   const v = t.versions.find((x: any) => x.aktif);
   const body = { template_version_id: v.id, perihal: 'Unduh sebelum simpan', tujuan: 'Kepala Sekolah', tgl_surat: '2026-10-14', fields: {} };
   const html = await kasi.post('/api/buat-surat/pratinjau', body);
   assert.match(html.html, /Unduh sebelum simpan/);
-  assert.match(html.html, /\[nomor surat\]/);
+  // Nomor urut belum ada: ditulis titik-titik untuk diisi setelah dicetak.
+  assert.match(html.html, /……/);
   const bernomor = await kasi.post('/api/buat-surat/pratinjau', { ...body, nomor_surat: '800/123/2026' });
   assert.match(bernomor.html, /800\/123\/2026/);
   const docx = await kasi.call('POST', '/api/buat-surat/pratinjau?format=docx', body, { raw: true });

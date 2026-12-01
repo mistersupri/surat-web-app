@@ -3,7 +3,7 @@
  * Implementasinya ada di src/server/infrastructure dan dirangkai di src/server/container.ts.
  * Arah ketergantungan: infrastructure -> application -> domain, tidak pernah sebaliknya.
  */
-import type { Instansi, RefItem, RefKategori } from '@/domain/reference';
+import type { Instansi, InstansiOption, Klasifikasi, RefItem, RefKategori } from '@/domain/reference';
 import type { Actor, Role } from '@/domain/roles';
 import type { Disposition, KategoriDokumen, LetterIn, StageCounts, StatusIn } from '@/domain/letter-in';
 import type { LetterOut, StatusOut, TemplateField } from '@/domain/letter-out';
@@ -44,6 +44,7 @@ export interface Repos {
   templates: TemplatesRepo;
   refs: RefsRepo;
   instansi: InstansiRepo;
+  klasifikasi: KlasifikasiRepo;
   lettersInQueries: ListQueries<LetterInFilter, LetterInListRow>;
   dispositionQueries: Omit<ListQueries<DispositionFilter>, 'exportRows'>;
   taskQueries: ListQueries<TaskFilter, TaskListRow>;
@@ -66,15 +67,31 @@ export interface RefsRepo {
   setActive(id: number, aktif: boolean): Promise<boolean>;
 }
 
+export type InstansiInput = Pick<Instansi, 'nama' | 'singkatan' | 'alamat' | 'telepon' | 'email'>;
+export interface KlasifikasiFilter { q?: string; aktif: boolean | null }
+export interface KlasifikasiRepo {
+  list(f: KlasifikasiFilter, q: Record<string, string | undefined>): Promise<{ items: Klasifikasi[]; total: number; page: number; pageSize: number }>;
+  all(f: KlasifikasiFilter): Promise<Klasifikasi[]>;
+  options(): Promise<Pick<Klasifikasi, 'kode' | 'nama'>[]>;
+  idByKode(kode: string): Promise<number | null>;
+  /** Kode resmi (ejaan di tabel) bila kode aktif dikenal. */
+  canonical(kode: string): Promise<string | null>;
+  insert(v: Pick<Klasifikasi, 'kode' | 'nama' | 'keterangan'>): Promise<number>;
+  update(id: number, v: Pick<Klasifikasi, 'kode' | 'nama' | 'keterangan' | 'aktif'>): Promise<boolean>;
+  setActive(id: number, aktif: boolean): Promise<boolean>;
+}
+
 export interface InstansiFilter { q?: string; aktif: boolean | null }
 export interface InstansiRepo {
   list(f: InstansiFilter, q: Record<string, string | undefined>): Promise<{ items: Instansi[]; total: number; page: number; pageSize: number }>;
   all(f: InstansiFilter): Promise<Instansi[]>;
-  options(): Promise<Pick<Instansi, 'id' | 'nama' | 'singkatan' | 'alamat'>[]>;
+  options(): Promise<InstansiOption[]>;
   find(id: number): Promise<Instansi | null>;
   idByName(nama: string): Promise<number | null>;
-  insert(v: Omit<Instansi, 'id' | 'aktif' | 'jumlah_surat'>): Promise<number>;
-  update(id: number, v: Omit<Instansi, 'id' | 'jumlah_surat'>): Promise<boolean>;
+  insert(v: InstansiInput): Promise<number>;
+  update(id: number, v: InstansiInput & { aktif: boolean }): Promise<boolean>;
+  /** Instansi kantor sendiri; dibuat dari nama kantor di Pengaturan bila belum ada. */
+  ensureOwn(nama: string, alamat: string | null): Promise<number>;
   setActive(id: number, aktif: boolean): Promise<boolean>;
 }
 
@@ -116,14 +133,20 @@ export interface SessionsRepo {
 }
 
 export interface UnitsRepo {
-  list(): Promise<Row[]>;
+  list(instansiId?: number | null): Promise<Row[]>;
+  /** Aktif dan milik kantor sendiri (boleh dipakai untuk pengguna dan disposisi). */
   isActive(id: number): Promise<boolean>;
+  /** Unit milik kantor sendiri (aktif atau tidak). */
+  isInternal(id: number): Promise<boolean>;
   name(id: number): Promise<string>;
   codeExists(kode: string): Promise<boolean>;
-  insert(nama: string, kode: string): Promise<number>;
-  update(id: number, nama: string, aktif: boolean): Promise<boolean>;
+  insert(nama: string, kode: string, instansiId: number | null): Promise<number>;
+  update(id: number, nama: string, aktif: boolean, instansiId: number | null): Promise<boolean>;
   ensure(kode: string, nama: string): Promise<void>;
   idByCode(kode: string): Promise<number | null>;
+  idByName(instansiId: number, nama: string): Promise<number | null>;
+  /** Pasangkan unit yang belum punya instansi ke instansi kantor sendiri. */
+  adoptOrphans(instansiId: number): Promise<void>;
 }
 
 export interface SettingsRepo {
@@ -151,12 +174,12 @@ export interface JournalRepo {
 
 export interface NewLetterIn {
   no_agenda: string; case_no: string; no_surat: string; tgl_surat: string; tgl_diterima: string; asal: string; instansi: string | null;
-  alamat: string | null; perihal: string; jenis: string; sifat: string; prioritas: string; lampiran: string | null; catatan: string | null;
+  unit_kerja: string | null; kode_klasifikasi: string | null; alamat: string | null; perihal: string; jenis: string; sifat: string; prioritas: string; lampiran: string | null; catatan: string | null;
   sla_due: string; qr_token: string; created_by: number; track_code: string; track_enabled: boolean;
 }
 export interface LetterInMeta {
-  no_surat: string; tgl_surat: string; asal: string; instansi: string | null; alamat: string | null; perihal: string;
-  sifat: string; prioritas: string; lampiran: string | null; catatan: string | null; sla_due: string;
+  no_surat: string; tgl_surat: string; asal: string; instansi: string | null; unit_kerja: string | null; kode_klasifikasi: string | null;
+  alamat: string | null; perihal: string; jenis: string; sifat: string; prioritas: string; lampiran: string | null; catatan: string | null; sla_due: string;
 }
 
 export interface LettersInRepo {
@@ -179,7 +202,8 @@ export interface LettersInRepo {
   participants(id: number): Promise<number[]>;
   timeline(id: number): Promise<Row[]>;
   summary(id: number): Promise<Row | null>;
-  idByQrToken(token: string): Promise<number | null>;
+  /** Kode lacak surat dari token QR lembar disposisi (untuk pengunjung tanpa login). */
+  trackByQrToken(token: string): Promise<{ id: number; track_code: string; track_enabled: boolean; selesai_at: string | null } | null>;
   trackingFacts(code: string): Promise<(TrackingFacts & { track_enabled: boolean }) | null>;
 }
 
@@ -240,8 +264,8 @@ export interface AttachmentsRepo {
 }
 export interface DrivePending { id: number; nama: string; mime: string; path: string; versi: number; arah: 'masuk' | 'keluar'; no_agenda: string; perihal: string; tanggal: string }
 
-export interface NewLetterOut { no_agenda: string; letterInId: number | null; jenis: string; sifat: string; perihal: string; tujuan: string; lampiran: string | null; catatan: string | null; nomorSurat: string | null; tglSurat: string; signerId: number | null; createdBy: number }
-export type LetterOutRecord = Pick<LetterOut, 'jenis' | 'sifat' | 'perihal' | 'tujuan' | 'lampiran' | 'catatan' | 'nomor_surat' | 'tgl_surat' | 'penandatangan_id'>
+export type LetterOutRecord = Pick<LetterOut, 'jenis' | 'sifat' | 'perihal' | 'tujuan' | 'instansi' | 'unit_kerja' | 'kode_klasifikasi' | 'lampiran' | 'catatan' | 'nomor_surat' | 'tgl_surat' | 'penandatangan_id'>
+export type NewLetterOut = LetterOutRecord & { no_agenda: string; letterInId: number | null; createdBy: number }
 
 export interface LettersOutRepo {
   findVisible(actor: Actor, id: number): Promise<LetterOut | null>;
@@ -281,14 +305,19 @@ export interface TemplatesRepo {
 
 /* ======================= Kueri baca (read model) ======================= */
 
-export interface LetterInFilter { status?: string; sifat?: string; prioritas?: string; q?: string; from: string | null; to: string | null; unit: number | null; pic: number | null; antrian?: string }
+export interface ArchiveFilter {
+  arah?: 'masuk' | 'keluar'; tahun?: number | null; bulan?: number | null; from?: string | null; to?: string | null;
+  jenis?: string; klasifikasi?: string; sifat?: string; instansi?: string; q?: string;
+}
+export type ArchiveRow = Row & { arah: 'masuk' | 'keluar'; id: number; no_agenda: string; nomor: string | null; perihal: string; pihak: string; tanggal: string; jenis: string; kode_klasifikasi: string | null; sifat: string; status: string; dokumen: number };
+export interface LetterInFilter { status?: string; sifat?: string; prioritas?: string; jenis?: string; klasifikasi?: string; q?: string; from: string | null; to: string | null; unit: number | null; pic: number | null; antrian?: string }
 export interface DispositionFilter { scope: 'saya' | 'semua'; status?: string; prioritas?: string; q?: string; antrian?: string }
 export interface TaskFilter { scope: 'saya' | 'diberikan' | 'semua'; status?: string; prioritas?: string; q?: string; antrian?: string; pic: number | null; from: string | null; to: string | null }
-export interface LetterOutFilter { status?: string; mine: boolean; jenis?: string; antrian?: string; q?: string; from: string | null; to: string | null }
+export interface LetterOutFilter { status?: string; mine: boolean; jenis?: string; klasifikasi?: string; antrian?: string; q?: string; from: string | null; to: string | null }
 
-export type LetterInListRow = Row & { no_agenda: string; no_surat: string; tgl_surat: string; tgl_diterima: string; asal: string; instansi: string | null; perihal: string; sifat: string; prioritas: string; status: StatusIn; sla_due: string | null; deadlines: (string | null)[] | null; pic: string | null };
+export type LetterInListRow = Row & { no_agenda: string; no_surat: string; tgl_surat: string; tgl_diterima: string; asal: string; instansi: string | null; unit_kerja: string | null; perihal: string; jenis: string; kode_klasifikasi: string | null; sifat: string; prioritas: string; status: StatusIn; sla_due: string | null; deadlines: (string | null)[] | null; pic: string | null };
 export type TaskListRow = Row & { status: TaskStatus; deadline: string | null; no_agenda: string; judul: string; pic_nama: string; assigner_nama: string; prioritas: string; progress: number };
-export type LetterOutListRow = Row & { status: StatusOut; no_agenda: string; nomor_surat: string | null; tgl_surat: string; jenis: string; tujuan: string; perihal: string; pembuat: string };
+export type LetterOutListRow = Row & { status: StatusOut; no_agenda: string; nomor_surat: string | null; kode_klasifikasi: string | null; tgl_surat: string; jenis: string; tujuan: string; instansi: string | null; unit_kerja: string | null; perihal: string; pembuat: string };
 
 export interface ListQueries<F, T extends Row = Row> {
   list(actor: Actor, f: F, page: PageQuery): Promise<Page<T>>;
@@ -315,6 +344,8 @@ export interface InsightQueries {
   searchOut(actor: Actor, f: SearchFilter): Promise<(Row & { status: string })[]>;
   archiveCounts(actor: Actor): Promise<{ masuk: { tahun: number; bulan: number; n: number }[]; keluar: { tahun: number; bulan: number; n: number }[] }>;
   archiveList(actor: Actor, f: { tahun: number; bulan: number; jenis: 'masuk' | 'keluar' }): Promise<Row[]>;
+  /** Cari arsip surat masuk dan keluar sekaligus dengan filter; berhalaman. */
+  archiveSearch(actor: Actor, f: ArchiveFilter, q: Record<string, string | undefined>): Promise<{ items: ArchiveRow[]; total: number; page: number; pageSize: number }>;
   yearStats(actor: Actor, tahun: number): Promise<{ masuk: number; selesai: number; terlambat: number; keluar: number; disposisi: number }>;
 }
 
@@ -333,21 +364,30 @@ export interface FileStorage {
   mimeFor(ext: string): string;
 }
 
-export interface DefaultTemplate { nama: string; kode: string; jenis: string; deskripsi: string; kode_klasifikasi?: string; paragraphs: unknown[] }
+/** Nilai untuk template: teks, atau daftar baris untuk tabel berulang. */
+export type RenderValues = Record<string, string | Record<string, string>[]>;
+export interface LampiranPage { judul: string; html: string; rujukan: [string, string][] }
+/** Template bawaan: `docx()` membuat atau membaca file DOCX-nya. */
+export interface DefaultTemplate { nama: string; kode: string; jenis: string; deskripsi: string; kode_klasifikasi?: string; docx(): Buffer }
 export interface DocumentRenderer {
   extractFields(buffer: Buffer): TemplateField[];
-  formatValues(fields: TemplateField[], raw: Record<string, unknown>): Record<string, string>;
-  /** richFields: isian bertipe rich yang nilainya HTML editor dan diubah menjadi paragraf/tabel Word. */
-  render(template: Buffer, values: Record<string, string>, richFields?: string[]): Buffer;
+  formatValues(fields: TemplateField[], raw: Record<string, unknown>): RenderValues;
+  /**
+   * richFields: isian bertipe rich yang nilainya HTML editor dan diubah menjadi paragraf/tabel Word.
+   * lampiran: halaman lampiran tambahan di akhir surat (rujukan surat, judul, isi kaya).
+   */
+  render(template: Buffer, values: RenderValues, richFields?: string[], lampiran?: LampiranPage | null): Buffer;
+  /** Template menulis nomor sebagai {{nomor_surat}}/{{nomor_klasifikasi}}: {{nomor_surat}} cukup nomor urutnya. */
+  nomorIsUrut(template: Buffer): boolean;
   toHtml(docx: Buffer): Promise<string>;
   toPdf(docx: Buffer): Promise<Buffer>;
-  build(paragraphs: unknown[]): Buffer;
   defaultTemplates(): DefaultTemplate[];
 }
 
 /** preview: gambar halaman pertama (data URL PNG) bila masukannya PDF. */
-export interface OcrResult { fields: Record<string, { value: string; conf: number; review?: boolean }>; missing: string[]; quality: { meanConf: number; warnings: string[] } & Record<string, unknown>; text: string; preview?: string }
-export interface OcrEngine { recognize(image: Buffer): Promise<OcrResult> }
+export type OcrKind = 'masuk' | 'keluar';
+export interface OcrResult { fields: Record<string, { value: string; conf: number; review?: boolean }>; missing: string[]; quality: { meanConf: number; warnings: string[] } & Record<string, unknown>; text: string; preview?: string; pages?: number }
+export interface OcrEngine { recognize(image: Buffer, kind?: OcrKind): Promise<OcrResult> }
 export interface QrEncoder { toDataUrl(text: string, width: number): Promise<string> }
 export interface PasswordHasher { hash(pw: string): Promise<string>; verify(pw: string, stored: string): Promise<boolean> }
 export interface SessionTokens { create(bytes?: number): string; hash(token: string): string }

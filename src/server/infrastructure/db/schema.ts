@@ -302,6 +302,28 @@ ALTER TABLE letters_out ADD CONSTRAINT letters_out_status_check CHECK (status IN
 -- Surat masuk yang dulu menunggu persetujuan surat balasannya kembali ke tahap dikerjakan.
 UPDATE letters_in SET status='SEDANG_DIPROSES' WHERE status='MENUNGGU_PERSETUJUAN';
 
+-- Unit kerja adalah bagian dari instansi. Instansi milik_sendiri = kantor pemakai aplikasi; unitnya dipakai untuk
+-- pengguna dan disposisi. Unit instansi lain hanya untuk alamat pengirim/tujuan surat.
+ALTER TABLE instansi ADD COLUMN IF NOT EXISTS milik_sendiri BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE units ADD COLUMN IF NOT EXISTS instansi_id INT REFERENCES instansi(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS units_instansi_idx ON units(instansi_id);
+
+-- Klasifikasi arsip (kode dari Keputusan Gubernur), dipakai pada nomor surat dan untuk menyaring arsip.
+CREATE TABLE IF NOT EXISTS klasifikasi (
+  id SERIAL PRIMARY KEY,
+  kode TEXT NOT NULL,
+  nama TEXT NOT NULL,
+  keterangan TEXT,
+  aktif BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS klasifikasi_kode_uq ON klasifikasi (upper(kode));
+
+ALTER TABLE letters_in ADD COLUMN IF NOT EXISTS unit_kerja TEXT;
+ALTER TABLE letters_in ADD COLUMN IF NOT EXISTS kode_klasifikasi TEXT;
+ALTER TABLE letters_out ADD COLUMN IF NOT EXISTS instansi TEXT;
+ALTER TABLE letters_out ADD COLUMN IF NOT EXISTS unit_kerja TEXT;
+ALTER TABLE letters_out ADD COLUMN IF NOT EXISTS kode_klasifikasi TEXT;
+
 -- Sinkronisasi Google Drive: file yang sudah diunggah tidak diunggah ulang.
 ALTER TABLE attachments ADD COLUMN IF NOT EXISTS drive_file_id TEXT;
 CREATE INDEX IF NOT EXISTS attachments_drive_pending_idx ON attachments(id) WHERE drive_file_id IS NULL;

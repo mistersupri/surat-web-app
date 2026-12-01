@@ -78,6 +78,22 @@ export function archiveList(d: Deps, ctx: Ctx, q: Record<string, string | undefi
   });
 }
 
+/** Saring arsip: arah (masuk/keluar), tahun, bulan, rentang tanggal, jenis, klasifikasi, sifat, instansi, dan kata kunci. */
+export function archiveSearch(d: Deps, ctx: Ctx, q: Record<string, string | undefined>) {
+  return d.uow.read.insightQueries.archiveSearch(ctx.actor, {
+    arah: q.arah ? oneOf(q.arah, ['masuk', 'keluar'] as const, 'Arah surat') : undefined,
+    tahun: int(q.tahun, 'Tahun', { required: false, min: 2000, max: 2100 }),
+    bulan: int(q.bulan, 'Bulan', { required: false, min: 1, max: 12 }),
+    from: dateStr(q.from, 'Dari tanggal', { required: false }),
+    to: dateStr(q.to, 'Sampai tanggal', { required: false }),
+    jenis: q.jenis?.slice(0, 60) || undefined,
+    klasifikasi: q.klasifikasi?.slice(0, 30) || undefined,
+    sifat: q.sifat?.slice(0, 20) || undefined,
+    instansi: q.instansi?.slice(0, 120) || undefined,
+    q: q.q?.slice(0, 100) || undefined,
+  }, q);
+}
+
 /* ---------- Laporan ---------- */
 
 export const REPORT_KINDS = ['surat-masuk', 'surat-keluar', 'disposisi', 'tindak-lanjut', 'kinerja'] as const;

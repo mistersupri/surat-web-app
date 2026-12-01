@@ -49,6 +49,9 @@ export interface LetterIn {
   tgl_diterima: string;
   asal: string;
   instansi: string | null;
+  /** Unit kerja pengirim pada instansinya, mis. Bidang SMP. */
+  unit_kerja: string | null;
+  kode_klasifikasi: string | null;
   alamat: string | null;
   perihal: string;
   jenis: string;

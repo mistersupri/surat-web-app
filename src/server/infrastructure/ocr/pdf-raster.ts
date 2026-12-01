@@ -12,6 +12,11 @@ export const isPdf = (b: Buffer) => b.length > 4 && b.subarray(0, 5).toString('l
  * karena nomor, tanggal, dan perihal surat ada di sana. PDF terkunci atau tanpa halaman ditolak dengan pesan jelas.
  */
 export async function renderFirstPage(buffer: Buffer): Promise<Buffer> {
+  return (await renderFirstPageInfo(buffer)).png;
+}
+
+/** Halaman pertama sebagai PNG beserta jumlah halaman PDF (halaman setelah surat biasanya lampiran). */
+export async function renderFirstPageInfo(buffer: Buffer): Promise<{ png: Buffer; pages: number }> {
   // Impor dinamis: modul WASM baru dimuat saat PDF pertama datang.
   const mupdf = await import('mupdf');
   let doc;
@@ -33,7 +38,7 @@ export async function renderFirstPage(buffer: Buffer): Promise<Buffer> {
       if (w * h * s * s > MAX_PIXELS) s = Math.sqrt(MAX_PIXELS / (w * h));
       const pix = page.toPixmap(mupdf.Matrix.scale(s, s), mupdf.ColorSpace.DeviceRGB, false, true);
       try {
-        return Buffer.from(pix.asPNG());
+        return { png: Buffer.from(pix.asPNG()), pages };
       } finally {
         pix.destroy();
       }

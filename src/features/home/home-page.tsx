@@ -81,9 +81,9 @@ function TodoList({ d }: { d: DashboardData }) {
 function StatCard({ href, n, label, icon: Icon, tone = 'neutral', note }: { href: string; n?: number; label: string; icon: LucideIcon; tone?: 'neutral' | 'accent' | 'late'; note?: string }) {
   return (
     <Link href={href} className="pressable flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 text-foreground no-underline shadow-(--shadow-card) hover:border-strong">
-      <span className="flex items-center justify-between">
+      <span className="flex items-start justify-between gap-2">
         <span className="text-sm font-medium text-muted-foreground">{label}</span>
-        <span className={cn('flex size-9 items-center justify-center rounded-full', tone === 'accent' ? 'bg-accent text-accent-foreground' : tone === 'late' && n ? 'bg-late-soft text-late' : 'bg-primary-soft text-primary-ink')}><Icon className="size-[18px]" aria-hidden /></span>
+        <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-full', tone === 'accent' ? 'bg-accent text-accent-foreground' : tone === 'late' && n ? 'bg-late-soft text-late' : 'bg-primary-soft text-primary-ink')}><Icon className="size-[18px]" aria-hidden /></span>
       </span>
       <span className={cn('text-3xl font-bold tabular-nums tracking-tight', tone === 'late' && n ? 'text-late' : '')}>{(n ?? 0).toLocaleString('id-ID')}</span>
       {note && <span className="text-xs text-muted-foreground">{note}</span>}

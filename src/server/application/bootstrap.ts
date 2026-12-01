@@ -44,10 +44,14 @@ export async function ensureBaseData(d: Deps, opts: { production: boolean; seedP
     }
     for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) await r.settings.ensure(k, v);
     await ensureRefDefaults(r);
+    // Unit kerja adalah bagian dari instansi: unit lama tanpa instansi menjadi unit kantor sendiri.
+    const inst = (await r.settings.get<Record<string, string>>('instansi')) || {};
+    await r.units.adoptOrphans(await r.instansi.ensureOwn(inst.nama || DEFAULT_SETTINGS.instansi.nama, inst.alamat || null));
     const adminId = await r.users.idByUsername('admin');
     for (const t of d.documents.defaultTemplates()) {
       if (await r.templates.codeExists(t.kode)) continue;
-      const buf = d.documents.build(t.paragraphs);
+      let buf: Buffer;
+      try { buf = t.docx(); } catch (e) { console.warn(`Template bawaan ${t.kode} dilewati:`, (e as Error).message); continue; }
       const path = await d.files.save(buf, 'docx');
       const id = await r.templates.insert({ nama: t.nama, kode: t.kode, jenis: t.jenis, deskripsi: t.deskripsi, kodeKlasifikasi: t.kode_klasifikasi || null, userId: adminId });
       await r.templates.addVersion({ templateId: id, catatan: 'Template bawaan', path, fields: d.documents.extractFields(buf), activate: true, userId: adminId });

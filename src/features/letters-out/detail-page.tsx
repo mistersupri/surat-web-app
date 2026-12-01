@@ -98,8 +98,8 @@ function EditDialog({ d, onClose }: { d: LetterOutDetail; onClose: () => void })
         <DialogBody>
           <RecordForm existingNomor={l.nomor_surat} withFiles={false} pending={act.isPending} submitLabel="Simpan Perubahan"
             initial={{
-              nomor_mode: l.nomor_surat ? 'tetap' : 'manual', nomor_surat: '', kode_klasifikasi: '', tgl_surat: l.tgl_surat, jenis: l.jenis, sifat: l.sifat,
-              perihal: l.perihal, tujuan: l.tujuan, lampiran: l.lampiran || '', penandatangan_id: l.penandatangan_id ? String(l.penandatangan_id) : '', catatan: l.catatan || '',
+              nomor_mode: l.nomor_surat ? 'tetap' : 'manual', nomor_surat: '', kode_klasifikasi: l.kode_klasifikasi || '', tgl_surat: l.tgl_surat, jenis: l.jenis, sifat: l.sifat,
+              perihal: l.perihal, tujuan: l.tujuan, instansi: l.instansi || '', unit_kerja: l.unit_kerja || '', lampiran: l.lampiran || '', penandatangan_id: l.penandatangan_id ? String(l.penandatangan_id) : '', catatan: l.catatan || '',
             }}
             onSubmit={(v) => act.mutate(recordBody(v))}
             cancel={<Button type="button" variant="outline" onClick={onClose}>Batal</Button>} />
@@ -145,7 +145,7 @@ function Detail({ d }: { d: LetterOutDetail }) {
             <Card><CardContent className="flex flex-col gap-4">
               <dl className="flex flex-col gap-2 text-sm">
                 {([
-                  ['Kepada', l.tujuan], ['Tanggal surat', fmtDate(l.tgl_surat)], ['Jenis', l.jenis], ['Sifat', l.sifat], ['Lampiran', l.lampiran || '-'],
+                  ['Kepada', [l.tujuan, l.unit_kerja, l.instansi].filter(Boolean).join(', ')], ['Tanggal surat', fmtDate(l.tgl_surat)], ['Jenis', l.jenis], ['Klasifikasi', l.kode_klasifikasi || '-'], ['Sifat', l.sifat], ['Lampiran', l.lampiran || '-'],
                   ['Ditandatangani oleh', d.signer ? `${d.signer.nama}${d.signer.jabatan ? `, ${d.signer.jabatan}` : ''}` : '-'], ['Dicatat oleh', l.pembuat],
                   ...(l.catatan ? [['Catatan', l.catatan]] : []),
                 ] as [string, string][]).map(([k, v]) => (

@@ -13,7 +13,7 @@ import { RecordForm, recordBody, type RecordValues } from './record-form';
 
 /**
  * Catat surat keluar yang sudah ditandatangani. Isian dapat datang dari surat masuk (?dari=, surat balasan) atau dari
- * halaman Buat Surat (?perihal=&tujuan=&tgl=&jenis=&nomor=&penandatangan=).
+ * halaman Buat Surat (?perihal=&tujuan=&instansi=&unit=&tgl=&jenis=&nomor=&klasifikasi=&lampiran=&penandatangan=).
  */
 export function NewLetterOutPage() {
   const router = useRouter();
@@ -29,12 +29,13 @@ export function NewLetterOutPage() {
   const l = dari ? src.data?.letter : undefined;
   const nomor = sp.get('nomor') || '';
   const initial: RecordValues = {
-    nomor_mode: 'manual', nomor_surat: nomor, kode_klasifikasi: '',
+    nomor_mode: 'manual', nomor_surat: nomor, kode_klasifikasi: sp.get('klasifikasi') || '',
     tgl_surat: sp.get('tgl') || todayIso(),
     jenis: sp.get('jenis') || 'Surat Dinas', sifat: 'Biasa',
     perihal: sp.get('perihal') || (l ? `Tanggapan atas ${l.perihal}` : ''),
-    tujuan: sp.get('tujuan') || (l ? `${l.asal}${l.instansi ? `, ${l.instansi}` : ''}` : ''),
-    lampiran: '', penandatangan_id: sp.get('penandatangan') || '', catatan: '',
+    tujuan: sp.get('tujuan') || (l ? l.asal : ''),
+    instansi: sp.get('instansi') || (l?.instansi ?? ''), unit_kerja: sp.get('unit') || (l?.unit_kerja ?? ''),
+    lampiran: sp.get('lampiran') || '', penandatangan_id: sp.get('penandatangan') || '', catatan: '',
   };
   return (
     <Page className="max-w-3xl">

@@ -93,7 +93,7 @@ function Detail({ d }: { d: LetterInDetail }) {
 
   const facts: [string, string][] = [
     ['Nomor surat', l.no_surat], ['Tanggal surat', fmtDate(l.tgl_surat)], ['Diterima', fmtDate(l.tgl_diterima)],
-    ['Pengirim', `${l.asal}${l.instansi ? `, ${l.instansi}` : ''}`], ['Alamat', l.alamat || '-'], ['Jenis', l.jenis], ['Sifat', l.sifat],
+    ['Pengirim', [l.asal, l.unit_kerja, l.instansi].filter(Boolean).join(', ')], ['Alamat', l.alamat || '-'], ['Jenis', l.jenis], ['Klasifikasi', l.kode_klasifikasi || '-'], ['Sifat', l.sifat],
     ['Prioritas', l.prioritas], ['Lampiran', l.lampiran || '-'], ['Catatan', l.catatan || '-'], ['Dicatat oleh', l.creator_nama || '-'],
   ];
   return (

@@ -87,7 +87,7 @@ function BrandMarkInverse() {
   const b = useBranding();
   return (
     <span className="flex items-center gap-3">
-      {b.ikonUrl && <img src={b.ikonUrl} alt="" className="size-10 rounded-xl bg-white object-contain p-1" />}
+      {b.ikonUrl && <img src={b.ikonUrl} alt="" className="size-12 shrink-0 rounded-full bg-white object-contain p-1" />}
       <span className="flex flex-col leading-tight"><span className="text-xl font-extrabold">{b.nama}</span>{b.tagline && <span className="text-sm opacity-80">{b.tagline}</span>}</span>
     </span>
   );

@@ -15,14 +15,15 @@ export const lettersOutRepo = (db: Db): LettersOutRepo => ({
   },
   lock: (id) => db.one<LetterOut>('SELECT * FROM letters_out WHERE id=$1 FOR UPDATE', [id]),
   insert: async (l) => (await db.one<LetterOut>(
-    `INSERT INTO letters_out(no_agenda,letter_in_id,jenis,sifat,perihal,tujuan,lampiran,catatan,nomor_surat,tgl_surat,penandatangan_id,created_by)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-    [l.no_agenda, l.letterInId, l.jenis, l.sifat, l.perihal, l.tujuan, l.lampiran, l.catatan, l.nomorSurat, l.tglSurat, l.signerId, l.createdBy],
+    `INSERT INTO letters_out(no_agenda,letter_in_id,jenis,sifat,perihal,tujuan,lampiran,catatan,nomor_surat,tgl_surat,penandatangan_id,created_by,instansi,unit_kerja,kode_klasifikasi)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+    [l.no_agenda, l.letterInId, l.jenis, l.sifat, l.perihal, l.tujuan, l.lampiran, l.catatan, l.nomor_surat, l.tgl_surat, l.penandatangan_id, l.createdBy, l.instansi, l.unit_kerja, l.kode_klasifikasi],
   ))!,
   updateRecord: async (id, l) => {
     await db.q(
-      `UPDATE letters_out SET jenis=$1,sifat=$2,perihal=$3,tujuan=$4,lampiran=$5,catatan=$6,nomor_surat=$7,tgl_surat=$8,penandatangan_id=$9,updated_at=now() WHERE id=$10`,
-      [l.jenis, l.sifat, l.perihal, l.tujuan, l.lampiran, l.catatan, l.nomor_surat, l.tgl_surat, l.penandatangan_id, id],
+      `UPDATE letters_out SET jenis=$1,sifat=$2,perihal=$3,tujuan=$4,lampiran=$5,catatan=$6,nomor_surat=$7,tgl_surat=$8,penandatangan_id=$9,
+              instansi=$10,unit_kerja=$11,kode_klasifikasi=$12,updated_at=now() WHERE id=$13`,
+      [l.jenis, l.sifat, l.perihal, l.tujuan, l.lampiran, l.catatan, l.nomor_surat, l.tgl_surat, l.penandatangan_id, l.instansi, l.unit_kerja, l.kode_klasifikasi, id],
     );
   },
   byNomor: (nomor, exceptId) => db.one('SELECT id,no_agenda FROM letters_out WHERE lower(nomor_surat)=lower($1) AND id<>$2', [nomor, exceptId ?? 0]),

@@ -5,7 +5,7 @@ import type { SlaIndicator } from '@/domain/sla';
 import type { LetterInAbilities, Stage, CompletionCheck } from '@/domain/letter-in';
 
 export interface LetterInRow {
-  id: number; no_agenda: string; no_surat: string; tgl_surat: string; tgl_diterima: string; asal: string; instansi: string | null;
+  id: number; no_agenda: string; no_surat: string; tgl_surat: string; tgl_diterima: string; asal: string; instansi: string | null; unit_kerja: string | null; jenis: string; kode_klasifikasi: string | null;
   perihal: string; sifat: string; prioritas: string; status: string; statusLabel: string; deadline: string | null; sla: SlaIndicator; pic: string | null;
 }
 export interface Page<T> { items: T[]; total: number; page: number; pageSize: number }
@@ -19,7 +19,7 @@ export interface TaskView { id: number; judul: string; status: string; progress:
 export interface Attachment { id: number; nama: string; kategori: string; versi: number; ukuran: number; uploader: string | null; created_at: string }
 export interface LetterInDetail {
   letter: {
-    id: number; no_agenda: string; no_surat: string; tgl_surat: string; tgl_diterima: string; asal: string; instansi: string | null; alamat: string | null;
+    id: number; no_agenda: string; no_surat: string; tgl_surat: string; tgl_diterima: string; asal: string; instansi: string | null; unit_kerja: string | null; kode_klasifikasi: string | null; alamat: string | null;
     perihal: string; jenis: string; sifat: string; prioritas: string; lampiran: string | null; catatan: string | null; status: string; statusLabel: string; creator_nama: string | null;
   };
   dispositions: DispositionView[];
@@ -49,6 +49,6 @@ export const useTimeline = (base: string, key: unknown[]) =>
   useQuery({ queryKey: ['timeline', ...key], queryFn: () => api.get<TimelineEntry[]>(`${base}/timeline`) });
 
 export interface UserOption { id: number; username: string; nama: string; jabatan: string | null; role: string; unit_id: number | null; unit_nama: string | null }
-export interface UnitOption { id: number; nama: string; kode: string; aktif: boolean; jumlah_pengguna: number }
+export interface UnitOption { id: number; nama: string; kode: string; aktif: boolean; jumlah_pengguna: number; instansi_id: number | null; instansi_nama: string | null; internal: boolean }
 export const useUserOptions = () => useQuery({ queryKey: ['user-options'], queryFn: () => api.get<UserOption[]>('/users/options'), staleTime: 300_000 });
 export const useUnits = () => useQuery({ queryKey: ['units'], queryFn: () => api.get<UnitOption[]>('/units'), staleTime: 300_000 });

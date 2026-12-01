@@ -1,20 +1,30 @@
 'use client';
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { DownloadIcon, RefreshCwIcon } from 'lucide-react';
+import { DownloadIcon, PaperclipIcon, RefreshCwIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
 import { Field } from '@/components/app/form-field';
 import { ErrorState, Loading } from '@/components/app/states';
 import { RichEditor } from '@/components/app/rich-editor';
-import type { TemplateField } from '@/domain/letter-out';
+import { SIFAT } from '@/domain/letter-in';
+import { isAutoField, tableRows, type TemplateField } from '@/domain/letter-out';
 import { richIsEmpty } from '@/domain/rich-text';
+import { useRefValues } from '@/features/reference/api';
+import { InstansiUnitFields, KlasifikasiField } from '@/features/reference/pickers';
 import { api, downloadPost } from '@/lib/api-client';
 import type { UserOption } from '@/features/letters-in/api';
+import { TableField } from './table-field';
 
-export interface LetterValues { perihal: string; tujuan: string; tgl_surat: string; nomor_surat: string; penandatangan_id: number | null; fields: Record<string, string> }
+export interface LetterValues {
+  perihal: string; tujuan: string; instansi: string; unit_kerja: string; tempat: string;
+  tgl_surat: string; nomor_urut: string; kode_klasifikasi: string; sifat: string; lampiran: string;
+  penandatangan_id: number | null; fields: Record<string, string>;
+  lampiran_judul: string; lampiran_isi: string;
+}
 
 /** Tunda nilai sampai pengguna berhenti mengetik sebentar, agar pratinjau tidak dibuat ulang di setiap ketukan. */
 function useDebounced<T>(value: T, ms: number) {
@@ -23,32 +33,56 @@ function useDebounced<T>(value: T, ms: number) {
   return v;
 }
 
+function Block({ title, intro, children }: { title: string; intro?: string; children: React.ReactNode }) {
+  return (
+    <Card><CardContent className="grid gap-4 sm:grid-cols-2">
+      <div className="flex flex-col gap-0.5 sm:col-span-2">
+        <h3 className="text-base font-bold">{title}</h3>
+        {intro && <p className="text-sm text-muted-foreground">{intro}</p>}
+      </div>
+      {children}
+    </CardContent></Card>
+  );
+}
+
 /**
  * Formulir surat dari template DOCX, dengan pratinjau berdampingan yang diperbarui otomatis saat mengetik.
- * Tidak menyimpan apa pun: hasilnya diunduh (Word atau PDF), dicetak, ditandatangani, lalu dicatat sebagai surat keluar.
+ * Kolom bawaan (nomor, klasifikasi, tanggal, tujuan, perihal, sifat, lampiran, penanda tangan) mengisi placeholder
+ * template secara otomatis, juga nama lain yang lazim seperti {{tujuan_surat}} atau {{nomor_klasifikasi}}.
+ * Tabel berulang di template (mis. daftar siswa) diisi per baris, dan halaman lampiran (mis. susunan panitia surat
+ * tugas) dapat ditambahkan di akhir surat. Tidak ada yang disimpan: hasilnya diunduh, dicetak, dan ditandatangani.
  */
 export function LetterForm({ fields, versionId, initial, signers, onSubmit, pending, submitLabel, cancel }: {
   fields: TemplateField[]; versionId: number; initial: LetterValues; signers: UserOption[];
-  onSubmit: (v: LetterValues) => void; pending: boolean; submitLabel: string; cancel?: React.ReactNode;
+  onSubmit: (v: LetterValues, nomor: string | null) => void; pending: boolean; submitLabel: string; cancel?: React.ReactNode;
 }) {
   const [f, setF] = useState(initial);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [dl, setDl] = useState<'' | 'docx' | 'pdf'>('');
-  const own = fields.filter((x) => !x.sistem && !x.bawaan);
-  const body = { template_version_id: versionId, ...f };
+  const [withLampiran, setWithLampiran] = useState(!richIsEmpty(initial.lampiran_isi));
+  const sifatList = useRefValues('sifat', SIFAT);
+  const own = fields.filter((x) => !isAutoField(x));
+  const uses = (...names: string[]) => fields.some((x) => names.includes(x.name));
+  const body = { template_version_id: versionId, ...f, lampiran_isi: withLampiran ? f.lampiran_isi : '' };
   const debounced = useDebounced(JSON.stringify(body), 700);
   const preview = useQuery({
     queryKey: ['draft-preview', debounced],
-    queryFn: () => api.post<{ html: string }>('/buat-surat/pratinjau', JSON.parse(debounced)),
+    queryFn: () => api.post<{ html: string; nomor: string }>('/buat-surat/pratinjau', JSON.parse(debounced)),
     placeholderData: (p) => p,
   });
   const html = useDeferredValue(preview.data?.html);
+  const put = (patch: Partial<LetterValues>) => setF((cur) => ({ ...cur, ...patch }));
+  const setField = (name: string, v: string) => setF((cur) => ({ ...cur, fields: { ...cur.fields, [name]: v } }));
   const validate = () => {
     const e: Record<string, string> = {};
     if (!f.perihal.trim()) e.perihal = 'Perihal wajib diisi.';
     if (!f.tujuan.trim()) e.tujuan = 'Tujuan surat wajib diisi.';
     if (!f.tgl_surat) e.tgl_surat = 'Tanggal surat wajib diisi.';
-    for (const x of own) if (x.required && richIsEmpty(f.fields[x.name])) e[`f_${x.name}`] = `${x.label} wajib diisi.`;
+    for (const x of own) {
+      const v = f.fields[x.name];
+      const empty = x.type === 'table' ? !tableRows(v).some((r) => Object.values(r).some((c) => c.trim())) : richIsEmpty(v);
+      if (x.required && empty) e[`f_${x.name}`] = `${x.label} wajib diisi.`;
+    }
     setErrs(e);
     if (Object.keys(e).length) toast.error('Ada isian yang perlu dilengkapi. Lihat tulisan merah.');
     return Object.keys(e).length === 0;
@@ -57,40 +91,73 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
     setDl(format);
     try { await downloadPost(`/buat-surat/pratinjau?format=${format}`, body); } catch (e) { toast.error((e as Error).message); } finally { setDl(''); }
   };
-  const setField = (name: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, fields: { ...f.fields, [name]: e.target.value } });
+  const nomor = preview.data?.nomor;
   return (
-    <form noValidate className="grid items-start gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" onSubmit={(e) => { e.preventDefault(); if (validate()) onSubmit(f); }}>
-      <div className="flex min-w-0 flex-col gap-6">
-        <Card><CardContent className="grid gap-4 sm:grid-cols-2">
-          <Field className="sm:col-span-2" label="Perihal" required error={errs.perihal}>{(p) => <Input {...p} value={f.perihal} onChange={(e) => setF({ ...f, perihal: e.target.value })} />}</Field>
-          <Field className="sm:col-span-2" label="Ditujukan kepada" required error={errs.tujuan} hint="Contoh: Kepala Sekolah SDN 01.">{(p) => <Input {...p} value={f.tujuan} onChange={(e) => setF({ ...f, tujuan: e.target.value })} />}</Field>
-          <Field label="Tanggal surat" required error={errs.tgl_surat}>{(p) => <Input {...p} type="date" value={f.tgl_surat} onChange={(e) => setF({ ...f, tgl_surat: e.target.value })} />}</Field>
-          <Field label="Penandatangan" required>
+    <form noValidate className="grid items-start gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"
+      onSubmit={(e) => { e.preventDefault(); if (validate()) onSubmit({ ...f, lampiran_isi: withLampiran ? f.lampiran_isi : '' }, f.nomor_urut.trim() && nomor ? nomor : null); }}>
+      <div className="flex min-w-0 flex-col gap-5">
+        <Block title="Nomor dan tanggal" intro={nomor ? `Nomor di surat: ${nomor}` : 'Nomor disusun dari pola di Pengaturan > Nomor surat.'}>
+          <KlasifikasiField value={f.kode_klasifikasi} onChange={(v) => put({ kode_klasifikasi: v })} />
+          <Field label="Nomor urut" hint="Bila sudah ada, mis. 0779. Kosong: ditulis titik-titik untuk diisi setelah dicetak.">{(p) => <Input {...p} value={f.nomor_urut} onChange={(e) => put({ nomor_urut: e.target.value })} />}</Field>
+          <Field label="Tanggal surat" required error={errs.tgl_surat}>{(p) => <Input {...p} type="date" value={f.tgl_surat} onChange={(e) => put({ tgl_surat: e.target.value })} />}</Field>
+          <Field label="Sifat">{(p) => <NativeSelect {...p} value={f.sifat} onChange={(e) => put({ sifat: e.target.value })}><option value="">Tidak ditulis</option>{sifatList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+          <Field className="sm:col-span-2" label="Lampiran" hint={withLampiran ? 'Halaman lampiran ditambahkan di bawah. Contoh: 1 (satu) berkas.' : 'Contoh: 1 berkas. Kosong: ditulis "-".'}>{(p) => <Input {...p} value={f.lampiran} onChange={(e) => put({ lampiran: e.target.value })} />}</Field>
+        </Block>
+
+        <Block title="Tujuan surat" intro="Unit kerja adalah bagian dari instansi. Di surat, jabatan, unit kerja, dan instansi ditulis berurutan.">
+          <Field className="sm:col-span-2" label="Ditujukan kepada" required error={errs.tujuan} hint="Jabatan atau nama penerima, mis. Kepala Satuan Pendidikan.">{(p) => <Input {...p} value={f.tujuan} onChange={(e) => put({ tujuan: e.target.value })} />}</Field>
+          <InstansiUnitFields instansiLabel="Instansi tujuan" unitLabel="Unit kerja tujuan" instansi={f.instansi} unit={f.unit_kerja}
+            onInstansi={(v) => put({ instansi: v })} onUnit={(v) => put({ unit_kerja: v })} />
+          {uses('tempat_tujuan', 'alamat_tujuan', 'di') && (
+            <Field className="sm:col-span-2" label="Di (tempat tujuan)" hint="Kosong: kota kantor dari Pengaturan.">{(p) => <Input {...p} value={f.tempat} onChange={(e) => put({ tempat: e.target.value })} />}</Field>
+          )}
+        </Block>
+
+        <Block title="Isi surat">
+          <Field className="sm:col-span-2" label="Perihal" required error={errs.perihal}>{(p) => <Textarea {...p} rows={2} value={f.perihal} onChange={(e) => put({ perihal: e.target.value })} />}</Field>
+          {own.map((x) => (
+            <Field key={x.name} className={x.type === 'text' || x.type === 'date' ? '' : 'sm:col-span-2'} label={x.label} required={x.required} error={errs[`f_${x.name}`]}
+              hint={x.type === 'rich' ? 'Bisa diberi tabel, daftar bernomor, dan huruf tebal. Tata letak mengikuti template.' : x.type === 'table' ? 'Baris tabel di surat mengikuti baris yang diisi di sini.' : undefined}>
+              {(p) => (x.type === 'table'
+                ? <TableField id={p.id} columns={x.columns || []} value={f.fields[x.name] || ''} onChange={(v) => setField(x.name, v)} invalid={!!p['aria-invalid']} describedBy={p['aria-describedby']} />
+                : x.type === 'rich'
+                ? <RichEditor id={p.id} label={x.label} invalid={!!p['aria-invalid']} describedBy={p['aria-describedby']} value={f.fields[x.name] || ''} onChange={(h) => setField(x.name, h)} />
+                : x.type === 'textarea'
+                ? <Textarea {...p} rows={4} value={f.fields[x.name] || ''} onChange={(e) => setField(x.name, e.target.value)} />
+                : <Input {...p} type={x.type === 'date' ? 'date' : 'text'} value={f.fields[x.name] || ''} onChange={(e) => setField(x.name, e.target.value)} />)}
+            </Field>
+          ))}
+        </Block>
+
+        <Block title="Penanda tangan">
+          <Field className="sm:col-span-2" label="Ditandatangani oleh" required hint="Nama, jabatan, dan NIP diambil dari akun pengguna.">
             {(p) => (
-              <NativeSelect {...p} value={f.penandatangan_id ?? ''} onChange={(e) => setF({ ...f, penandatangan_id: e.target.value ? Number(e.target.value) : null })}>
-                <option value="">Pilih penandatangan</option>
+              <NativeSelect {...p} value={f.penandatangan_id ?? ''} onChange={(e) => put({ penandatangan_id: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">Pilih penanda tangan</option>
                 {signers.map((u) => <option key={u.id} value={u.id}>{u.nama}{u.jabatan ? `, ${u.jabatan}` : ''}</option>)}
               </NativeSelect>
             )}
           </Field>
-          <Field className="sm:col-span-2" label="Nomor surat" hint="Bila sudah ada. Kosongkan untuk mengisinya sendiri setelah dicetak; di dokumen tertulis [nomor surat].">{(p) => <Input {...p} value={f.nomor_surat} onChange={(e) => setF({ ...f, nomor_surat: e.target.value })} />}</Field>
-        </CardContent></Card>
-        {own.length > 0 && (
-          <Card><CardContent className="flex flex-col gap-4">
-            <h2 className="text-base font-bold">Isian template</h2>
-            {own.map((x) => (
-              <Field key={x.name} label={x.label} required={x.required} error={errs[`f_${x.name}`]}
-                hint={x.type === 'rich' ? 'Bisa diberi tabel, daftar bernomor, dan huruf tebal. Tata letak mengikuti template.' : undefined}>
-                {(p) => (x.type === 'rich'
-                  ? <RichEditor id={p.id} label={x.label} invalid={!!p['aria-invalid']} describedBy={p['aria-describedby']} value={f.fields[x.name] || ''}
-                      onChange={(html) => setF((cur) => ({ ...cur, fields: { ...cur.fields, [x.name]: html } }))} />
-                  : x.type === 'textarea'
-                  ? <Textarea {...p} rows={4} value={f.fields[x.name] || ''} onChange={setField(x.name)} />
-                  : <Input {...p} type={x.type === 'date' ? 'date' : 'text'} value={f.fields[x.name] || ''} onChange={setField(x.name)} />)}
+        </Block>
+
+        <Card><CardContent className="flex flex-col gap-4">
+          <label className="flex min-h-11 cursor-pointer items-start gap-3">
+            <Checkbox className="mt-0.5" checked={withLampiran} onCheckedChange={(c) => { setWithLampiran(c === true); if (c === true && !f.lampiran) put({ lampiran: '1 (satu) berkas' }); }} />
+            <span className="flex flex-col gap-0.5">
+              <span className="flex items-center gap-2 font-bold"><PaperclipIcon className="size-4" aria-hidden /> Tambahkan halaman lampiran</span>
+              <span className="text-sm text-muted-foreground">Halaman baru di akhir surat, dengan rujukan nomor dan tanggal surat. Untuk daftar nama surat tugas, rincian anggaran, dan sejenisnya.</span>
+            </span>
+          </label>
+          {withLampiran && (
+            <>
+              <Field label="Judul lampiran" hint="Contoh: Daftar Susunan Panitia.">{(p) => <Input {...p} value={f.lampiran_judul} onChange={(e) => put({ lampiran_judul: e.target.value })} />}</Field>
+              <Field label="Isi lampiran" hint="Pakai tombol Tabel untuk membuat tabel. Teks dari Excel atau Word dapat ditempel langsung.">
+                {(p) => <RichEditor id={p.id} label="Isi lampiran" describedBy={p['aria-describedby']} value={f.lampiran_isi} onChange={(h) => put({ lampiran_isi: h })} />}
               </Field>
-            ))}
-          </CardContent></Card>
-        )}
+            </>
+          )}
+        </CardContent></Card>
+
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           {cancel}
           <Button type="submit" disabled={pending}>{pending ? 'Menyimpan…' : submitLabel}</Button>
@@ -99,7 +166,7 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
 
       <section aria-label="Pratinjau surat" className="flex min-w-0 flex-col gap-3 xl:sticky xl:top-20">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <h2 className="text-base font-bold">Pratinjau</h2>
             <span className="flex items-center gap-1 text-xs text-muted-foreground" aria-live="polite">
               {preview.isFetching ? <><RefreshCwIcon className="size-3 animate-spin" aria-hidden /> Memperbarui…</> : 'Diperbarui otomatis saat Anda mengetik'}
@@ -110,9 +177,9 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
             <Button type="button" size="sm" variant="outline" disabled={dl !== ''} onClick={() => download('pdf')}><DownloadIcon aria-hidden /> {dl === 'pdf' ? 'Menyiapkan…' : 'PDF'}</Button>
           </div>
         </div>
-        <div className="max-h-[calc(100dvh-10rem)] overflow-auto rounded-2xl border border-border bg-muted p-3 sm:p-5">
+        <div className="max-h-[calc(100dvh-10rem)] overflow-auto rounded-2xl border border-border bg-muted p-2 sm:p-5">
           {preview.isError && !html ? <ErrorState error={preview.error} retry={() => preview.refetch()} /> : !html ? <div className="rounded-xl bg-card p-6"><Loading label="Menyusun pratinjau…" rows={6} /></div> : (
-            <div className="preview-doc mx-auto max-w-[210mm] rounded-lg p-6 shadow-sm sm:p-10" dangerouslySetInnerHTML={{ __html: html }} />
+            <div className="preview-doc mx-auto max-w-[210mm] overflow-x-auto rounded-lg p-4 shadow-sm sm:p-10" dangerouslySetInnerHTML={{ __html: html }} />
           )}
         </div>
       </section>

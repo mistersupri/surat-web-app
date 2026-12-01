@@ -25,7 +25,8 @@ export function PageHeader({ title, intro, back, children, meta }: { title: Reac
         <h1 className="text-2xl font-bold tracking-tight break-words sm:text-[1.75rem]">{title}</h1>
         {intro && <p className="max-w-3xl text-sm text-muted-foreground">{intro}</p>}
       </div>
-      {children && <div className="no-print flex shrink-0 flex-wrap gap-2">{children}</div>}
+      {/* Ponsel: tombol selebar layar dan bertumpuk rapi; layar lebar: berjajar di kanan judul. */}
+      {children && <div className="no-print flex shrink-0 flex-col gap-2 *:w-full sm:flex-row sm:flex-wrap sm:*:w-auto">{children}</div>}
     </header>
   );
 }

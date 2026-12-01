@@ -14,14 +14,15 @@ export const lettersInRepo = (db: Db): LettersInRepo => ({
     return Boolean(await db.one(`SELECT 1 FROM letters_in li WHERE li.id=$1 AND ${vis.sql}`, [id, ...vis.params]));
   },
   insert: async (l) => (await db.one(
-    `INSERT INTO letters_in(no_agenda,case_no,no_surat,tgl_surat,tgl_diterima,asal,instansi,alamat,perihal,jenis,sifat,prioritas,lampiran,catatan,sla_due,qr_token,created_by,track_code,track_enabled)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id,no_agenda,case_no`,
-    [l.no_agenda, l.case_no, l.no_surat, l.tgl_surat, l.tgl_diterima, l.asal, l.instansi, l.alamat, l.perihal, l.jenis, l.sifat, l.prioritas, l.lampiran, l.catatan, l.sla_due, l.qr_token, l.created_by, l.track_code, l.track_enabled],
+    `INSERT INTO letters_in(no_agenda,case_no,no_surat,tgl_surat,tgl_diterima,asal,instansi,alamat,perihal,jenis,sifat,prioritas,lampiran,catatan,sla_due,qr_token,created_by,track_code,track_enabled,unit_kerja,kode_klasifikasi)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id,no_agenda,case_no`,
+    [l.no_agenda, l.case_no, l.no_surat, l.tgl_surat, l.tgl_diterima, l.asal, l.instansi, l.alamat, l.perihal, l.jenis, l.sifat, l.prioritas, l.lampiran, l.catatan, l.sla_due, l.qr_token, l.created_by, l.track_code, l.track_enabled, l.unit_kerja, l.kode_klasifikasi],
   ))!,
   async updateMeta(id, m) {
     await db.q(
-      `UPDATE letters_in SET no_surat=$1,tgl_surat=$2,asal=$3,instansi=$4,alamat=$5,perihal=$6,sifat=$7,prioritas=$8,lampiran=$9,catatan=$10,sla_due=$11,updated_at=now() WHERE id=$12`,
-      [m.no_surat, m.tgl_surat, m.asal, m.instansi, m.alamat, m.perihal, m.sifat, m.prioritas, m.lampiran, m.catatan, m.sla_due, id],
+      `UPDATE letters_in SET no_surat=$1,tgl_surat=$2,asal=$3,instansi=$4,alamat=$5,perihal=$6,sifat=$7,prioritas=$8,lampiran=$9,catatan=$10,sla_due=$11,
+              unit_kerja=$12,kode_klasifikasi=$13,jenis=$14,updated_at=now() WHERE id=$15`,
+      [m.no_surat, m.tgl_surat, m.asal, m.instansi, m.alamat, m.perihal, m.sifat, m.prioritas, m.lampiran, m.catatan, m.sla_due, m.unit_kerja, m.kode_klasifikasi, m.jenis, id],
     );
   },
   lockStatus: async (id) => (await db.one<{ status: StatusIn }>('SELECT status FROM letters_in WHERE id=$1 FOR UPDATE', [id]))?.status ?? null,
@@ -61,7 +62,7 @@ export const lettersInRepo = (db: Db): LettersInRepo => ({
       WHERE e.letter_in_id=$1 OR e.letter_out_id IN (SELECT id FROM letters_out WHERE letter_in_id=$1) ORDER BY e.created_at, e.id`, [id],
   ) as never,
   summary: (id) => db.one('SELECT id,no_agenda,perihal,asal FROM letters_in WHERE id=$1', [id]),
-  idByQrToken: async (token) => (await db.one<{ id: number }>('SELECT id FROM letters_in WHERE qr_token=$1', [token]))?.id ?? null,
+  trackByQrToken: (token) => db.one('SELECT id, track_code, track_enabled, selesai_at FROM letters_in WHERE qr_token=$1', [token]),
   trackingFacts: (code) => db.one(
     `SELECT li.no_surat, li.tgl_diterima, li.created_at, li.diteruskan_at, li.selesai_at, li.track_enabled,
             (SELECT min(created_at) FROM dispositions WHERE letter_in_id=li.id AND status<>'DIKEMBALIKAN') AS disp_at,

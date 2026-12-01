@@ -1,4 +1,4 @@
-import { FilePenLineIcon, CloudUploadIcon, DatabaseBackupIcon, ArchiveIcon, BarChart3Icon, BookOpenIcon, BriefcaseIcon, Building2Icon, LandmarkIcon, FileOutputIcon, HomeIcon, InboxIcon, LayoutGridIcon, ScrollTextIcon, SearchIcon, SettingsIcon, UsersIcon, type LucideIcon } from 'lucide-react';
+import { FilePenLineIcon, FolderTreeIcon, CloudUploadIcon, DatabaseBackupIcon, ArchiveIcon, BarChart3Icon, BookOpenIcon, BriefcaseIcon, Building2Icon, LandmarkIcon, FileOutputIcon, HomeIcon, InboxIcon, LayoutGridIcon, ScrollTextIcon, SearchIcon, SettingsIcon, UsersIcon, type LucideIcon } from 'lucide-react';
 import { can } from '@/domain/roles';
 import type { PublicUser } from '@/domain/roles';
 
@@ -25,18 +25,21 @@ export function navGroups(user: PublicUser, counts: Counts): NavGroup[] {
       label: 'Telusuri',
       items: [
         { href: '/cari', label: 'Cari Surat', icon: SearchIcon, desc: 'Nomor, perihal, atau pengirim' },
-        { href: '/arsip', label: 'Arsip', icon: ArchiveIcon, desc: 'Surat selesai per bulan' },
+        { href: '/arsip', label: 'Arsip', icon: ArchiveIcon, desc: 'Saring arsip per tahun, jenis, dan klasifikasi' },
         ...(can.report(user) ? [{ href: '/laporan', label: 'Laporan', icon: BarChart3Icon, desc: 'Rekap dan unduhan CSV' }] : []),
       ],
     },
     {
       label: 'Pengelolaan',
       items: [
-        ...(can.manageIn(user) ? [{ href: '/instansi', label: 'Instansi', icon: LandmarkIcon, desc: 'Instansi pengirim dan tujuan surat' }] : []),
+        ...(can.manageIn(user) ? [
+          { href: '/instansi', label: 'Instansi', icon: LandmarkIcon, desc: 'Instansi pengirim dan tujuan beserta unit kerjanya' },
+          { href: '/klasifikasi', label: 'Klasifikasi Arsip', icon: FolderTreeIcon, desc: 'Kode klasifikasi untuk nomor surat dan arsip' },
+        ] : []),
         ...(can.admin(user) ? [
           { href: '/referensi', label: 'Data Referensi', icon: BookOpenIcon, desc: 'Jenis surat, sifat, tindakan, cara kirim' },
           { href: '/pengguna', label: 'Pengguna', icon: UsersIcon, desc: 'Akun, peran, dan kata sandi' },
-          { href: '/unit', label: 'Unit Kerja', icon: Building2Icon, desc: 'Bagian dan bidang di kantor' },
+          { href: '/unit', label: 'Unit Kerja', icon: Building2Icon, desc: 'Unit kerja kantor dan instansi lain' },
           { href: '/pengaturan', label: 'Pengaturan', icon: SettingsIcon, desc: 'Identitas kantor, nomor surat, batas waktu' },
           { href: '/google', label: 'Google Drive & Sheets', icon: CloudUploadIcon, desc: 'Salinan lampiran dan rekap ke Google' },
           { href: '/cadangan', label: 'Cadangan Data', icon: DatabaseBackupIcon, desc: 'Cadangkan dan pulihkan seluruh data' },

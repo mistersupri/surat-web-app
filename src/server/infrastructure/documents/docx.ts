@@ -4,53 +4,72 @@ import mammoth from 'mammoth';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { invalid, isAppError, unavailable } from '@/domain/errors';
 import { hariTanggalIndo, tanggalIndo } from '@/domain/calendar';
-import type { TemplateField } from '@/domain/letter-out';
-import type { DefaultTemplate, DocumentRenderer } from '@/server/application/ports';
+import { BAWAAN, SISTEM_FIELDS, tableRows, type TemplateField } from '@/domain/letter-out';
+import type { DefaultTemplate, DocumentRenderer, LampiranPage, RenderValues } from '@/server/application/ports';
 import { richToBlocks, richToRuns, textWidth } from './rich-ooxml';
 
 const run = promisify(execFile);
 
-/** Field yang diisi sistem, tidak muncul di form. `tanggal` diatur lewat kolom tanggal surat. */
-export const SYSTEM_FIELDS = new Set([
-  'nomor_surat', 'nomor', 'tanggal', 'kop_instansi', 'kop_alamat', 'kota',
-  'penandatangan', 'penandatangan_nama', 'penandatangan_jabatan', 'penandatangan_nip', 'penandatangan_pangkat',
-]);
+/** Field yang diisi sistem, tidak muncul di form. Nama lain penanda tangan (nama_penandatangan, ...) ikut dikenali. */
+export const SYSTEM_FIELDS = SISTEM_FIELDS;
 
 /** Field yang lazim boleh kosong (misalnya surat tanpa lampiran). Admin dapat mengubahnya per template. */
-const OPTIONAL_BY_DEFAULT = new Set(['lampiran', 'sifat']);
+const OPTIONAL_BY_DEFAULT = new Set(['lampiran', 'sifat', 'tembusan', 'tembusan_surat']);
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+const ONLY_PLACEHOLDER = /^\s*\{\{\s*([A-Za-z0-9_]+)\s*\}\}\s*$/;
+const T_TEXT = /<w:t(?: [^>]*)?>([\s\S]*?)<\/w:t>/g;
+const textOf = (xml: string) => [...xml.matchAll(T_TEXT)].map((m) => m[1]).join('');
 
 function paragraphsText(xml: string) {
-  const out: string[] = [];
-  const paras = xml.match(/<w:p[ >][\s\S]*?<\/w:p>/g) || [];
-  for (const p of paras) {
-    const parts = [...p.matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g)].map((m) => m[1]);
-    out.push(parts.join(''));
-  }
-  return out;
+  return (xml.match(/<w:p[ >][\s\S]*?<\/w:p>/g) || []).map(textOf);
 }
 
 const humanize = (name: string) =>
   name
     .split('_')
-    .map((w) => (w === 'nip' ? 'NIP' : w.charAt(0).toUpperCase() + w.slice(1)))
+    .map((w) => (w === 'nip' ? 'NIP' : w === 'nisn' ? 'NISN' : w === 'hp' ? 'HP' : w === 'no' ? 'No.' : w.charAt(0).toUpperCase() + w.slice(1)))
     .join(' ');
 
 function guessType(name: string): TemplateField['type'] {
   if (/^tanggal/.test(name)) return 'date';
   // Isi utama surat memakai editor kaya (tabel, daftar, tebal). Penggal kalimat pendek tetap beberapa baris biasa.
   if (/^(isi|uraian)/.test(name)) return 'rich';
-  if (/(^dasar|^agenda|^maksud|^penutup|_surat$)/.test(name) && name !== 'nomor_surat' && name !== 'tgl_surat') return 'textarea';
+  if (/(^dasar|^agenda|^maksud|^penutup|^tembusan|_surat$)/.test(name) && name !== 'nomor_surat' && name !== 'tgl_surat') return 'textarea';
   return 'text';
 }
 
-/** Baca placeholder dari file DOCX (isi, header, footer). Urutan sesuai kemunculan. */
+/** Kolom nomor urut pada tabel berulang: diisi 1, 2, 3, ... bila dikosongkan. */
+const NUMBER_COLUMN = /^(no|nomor|no_urut|urut)$/;
+const ROW = /<w:tr[ >][\s\S]*?<\/w:tr>/g;
+const CELL = /<w:tc[ >][\s\S]*?<\/w:tc>/g;
+
+/**
+ * Baris tabel berulang: setiap sel yang berisi teks memuat tepat satu placeholder, sedikitnya dua kolom
+ * (mis. {{no}} | {{nama_siswa}} | {{nisn}}). Baris seperti ini diisi sebanyak data yang diketik pengguna.
+ * Penamaan tabel_1, tabel_2, ... mengikuti urutan di dokumen sehingga sama saat dibaca dan saat diisi.
+ */
+export function repeatRows(documentXml: string): { row: string; name: string; columns: string[] }[] {
+  const out: { row: string; name: string; columns: string[] }[] = [];
+  for (const m of documentXml.matchAll(ROW)) {
+    const row = m[0];
+    if (row.indexOf('<w:tbl', 5) >= 0) continue; // tabel bersarang: lewati
+    const texts = (row.match(CELL) || []).map((c) => textOf(c).trim()).filter(Boolean);
+    if (texts.length < 2) continue;
+    const cols = texts.map((t) => ONLY_PLACEHOLDER.exec(t)?.[1]);
+    if (cols.some((c) => !c) || new Set(cols).size !== cols.length) continue;
+    out.push({ row, name: `tabel_${out.length + 1}`, columns: cols as string[] });
+  }
+  return out;
+}
+
+/** Baca placeholder dari file DOCX (isi, header, footer). Urutan sesuai kemunculan; baris tabel berulang menjadi satu isian tabel. */
 export function extractFields(buffer: Buffer): TemplateField[] {
   let zip: PizZip;
   try {
@@ -59,6 +78,9 @@ export function extractFields(buffer: Buffer): TemplateField[] {
     throw invalid('File bukan DOCX yang valid');
   }
   if (!zip.file('word/document.xml')) throw invalid('File bukan DOCX yang valid');
+  const tables = repeatRows(zip.file('word/document.xml')!.asText());
+  const tableOf = new Map<string, (typeof tables)[number]>();
+  for (const t of tables) for (const c of t.columns) tableOf.set(c, t);
   const names = zip.file(/^word\/(document|header\d*|footer\d*)\.xml$/).map((f) => f.name);
   const seen = new Set<string>();
   const fields: TemplateField[] = [];
@@ -66,14 +88,49 @@ export function extractFields(buffer: Buffer): TemplateField[] {
     for (const text of paragraphsText(zip.file(n)!.asText())) {
       for (const m of text.matchAll(PLACEHOLDER)) {
         const name = m[1];
+        const table = n === 'word/document.xml' ? tableOf.get(name) : undefined;
+        if (table) {
+          if (seen.has(table.name)) continue;
+          seen.add(table.name);
+          const columns = table.columns.map((c) => ({ name: c, label: humanize(c), ...(NUMBER_COLUMN.test(c) ? { auto: true } : {}) }));
+          const label = `Tabel ${table.name.slice(6)}: ${columns.filter((c) => !c.auto).map((c) => c.label).join(', ')}`;
+          fields.push({ name: table.name, label, type: 'table', required: true, columns });
+          continue;
+        }
         if (seen.has(name)) continue;
         seen.add(name);
         const sistem = SYSTEM_FIELDS.has(name);
-        fields.push({ name, label: humanize(name), type: guessType(name), required: !sistem && !OPTIONAL_BY_DEFAULT.has(name), sistem });
+        fields.push({ name, label: humanize(name), type: guessType(name), required: !sistem && !BAWAAN.has(name) && !OPTIONAL_BY_DEFAULT.has(name), sistem });
       }
     }
   }
   return fields;
+}
+
+/** Ulangi baris tabel: penanda buka di teks pertama baris, penanda tutup di teks terakhir (beda sel = baris diulang). */
+function loopRows(documentXml: string) {
+  let xml = documentXml;
+  for (const t of repeatRows(documentXml)) {
+    const open = /<w:t(?: [^>]*)?>/.exec(t.row)!;
+    const at = open.index + open[0].length;
+    const close = t.row.lastIndexOf('</w:t>');
+    const looped = `${t.row.slice(0, at)}{{#${t.name}}}${t.row.slice(at, close)}{{/${t.name}}}${t.row.slice(close)}`;
+    xml = xml.replace(t.row, () => looped);
+  }
+  return xml;
+}
+
+/**
+ * "{{nomor_surat}}/{{nomor_klasifikasi}}": template yang menulis nomor sebagai urut/kode. Di template seperti ini
+ * {{nomor_surat}} hanya nomor urutnya, agar kode klasifikasi tidak tertulis dua kali.
+ */
+export function nomorIsUrut(buffer: Buffer) {
+  try {
+    const xml = new PizZip(buffer).file('word/document.xml')?.asText() ?? '';
+    return paragraphsText(xml).some((t) => /\{\{\s*nomor(?:_surat)?\s*\}\}\s*\/\s*\{\{\s*(?:nomor_klasifikasi|kode_klasifikasi|klasifikasi)\s*\}\}/.test(t));
+  } catch {
+    return false;
+  }
 }
 
 const RICH_MARK = (i: number) => `RICHFIELDMARK${i}X`;
@@ -88,7 +145,7 @@ function injectRich(xml: string, rich: Map<string, string>, width: number) {
   return xml.replace(PARAGRAPH, (para) => {
     const marks = [...rich.keys()].filter((m) => para.includes(m));
     if (!marks.length) return para;
-    const text = [...para.matchAll(/<w:t(?: [^>]*)?>([\s\S]*?)<\/w:t>/g)].map((m) => m[1]).join('');
+    const text = textOf(para);
     if (marks.length === 1 && !text.replace(marks[0], '').trim()) {
       const pPr = (/<w:pPr>[\s\S]*?<\/w:pPr>/.exec(para)?.[0] ?? '').replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, '');
       const at = para.indexOf(marks[0]);
@@ -108,17 +165,47 @@ function injectRich(xml: string, rich: Map<string, string>, width: number) {
   });
 }
 
+/** Huruf dan ukuran yang paling sering dipakai isi dokumen, agar halaman lampiran serupa dengan suratnya. */
+function bodyRunProps(xml: string) {
+  const count = (re: RegExp) => {
+    const n = new Map<string, number>();
+    for (const m of xml.matchAll(re)) n.set(m[0], (n.get(m[0]) || 0) + 1);
+    return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+  };
+  return `<w:rPr>${count(/<w:rFonts [^>]*\/>/g)}${count(/<w:sz w:val="\d+"\/>/g)}</w:rPr>`;
+}
+
+
+function lampiranXml(page: LampiranPage, documentXml: string) {
+  const width = textWidth(documentXml);
+  const rPr = bodyRunProps(documentXml);
+  const left = Math.round(width * 0.45);
+  const tab = left + 1300;
+  const run = (t: string) => `<w:r>${rPr}<w:t xml:space="preserve">${esc(t)}</w:t></w:r>`;
+  const head = page.rujukan.map(([k, v]) =>
+    `<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="${tab}"/></w:tabs><w:spacing w:after="0"/><w:ind w:left="${tab + 250}" w:hanging="${tab + 250 - left}"/></w:pPr>${run(k)}<w:r>${rPr}<w:tab/></w:r>${run(`: ${v}`)}</w:p>`).join('');
+  const title = page.judul.trim()
+    ? `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="360" w:after="240"/></w:pPr><w:r>${rPr.replace('</w:rPr>', '<w:b/></w:rPr>')}<w:t xml:space="preserve">${esc(page.judul.trim().toUpperCase())}</w:t></w:r></w:p>`
+    : '<w:p><w:pPr><w:spacing w:after="240"/></w:pPr></w:p>';
+  return `<w:p><w:r><w:br w:type="page"/></w:r></w:p>${head}${title}${richToBlocks(page.html, { pPr: '', rPr, width })}`;
+}
+
+
 /**
- * Isi template dengan data. values: { nama_field: string }. Field bertipe date diformat tanggal Indonesia.
+ * Isi template dengan data. Field bertipe date diformat tanggal Indonesia lebih dahulu (formatValues).
  * richFields: nama isian yang nilainya HTML dari editor kaya; diubah menjadi paragraf, daftar, dan tabel Word.
+ * lampiran: halaman lampiran tambahan di akhir surat.
  */
-export function renderDocx(buffer: Buffer, values: Record<string, string>, richFields: string[] = []): Buffer {
+export function renderDocx(buffer: Buffer, values: RenderValues, richFields: string[] = [], lampiran?: LampiranPage | null): Buffer {
   const zip = new PizZip(buffer);
+  const docXml = zip.file('word/document.xml');
+  if (docXml) zip.file('word/document.xml', loopRows(docXml.asText()));
   const rich = new Map<string, string>();
-  const data = { ...values };
+  const data: RenderValues = { ...values };
   richFields.forEach((name, i) => {
-    if (!data[name]) return;
-    rich.set(RICH_MARK(i), data[name]);
+    const v = data[name];
+    if (typeof v !== 'string' || !v) return;
+    rich.set(RICH_MARK(i), v);
     data[name] = RICH_MARK(i);
   });
   const doc = new Docxtemplater(zip, {
@@ -126,6 +213,8 @@ export function renderDocx(buffer: Buffer, values: Record<string, string>, richF
     paragraphLoop: true,
     linebreaks: true,
     nullGetter: () => '',
+    // Placeholder berspasi ({{ isi_surat }}) sama dengan tanpa spasi.
+    parser: (tag: string) => ({ get: (scope: Record<string, unknown>) => (tag.trim() === '.' ? scope : scope?.[tag.trim()]) }),
   });
   try {
     doc.render(data);
@@ -141,18 +230,36 @@ export function renderDocx(buffer: Buffer, values: Record<string, string>, richF
       if ([...rich.keys()].some((m) => xml.includes(m))) out.file(f.name, injectRich(xml, rich, width));
     }
   }
+  if (lampiran && lampiran.html) {
+    const xml = out.file('word/document.xml')!.asText();
+    const at = xml.lastIndexOf('<w:sectPr');
+    if (at > 0) out.file('word/document.xml', xml.slice(0, at) + lampiranXml(lampiran, xml) + xml.slice(at));
+  }
   return out.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-export function formatValues(fields: TemplateField[], raw: Record<string, unknown>) {
-  const out: Record<string, string> = {};
+/** Tanggal acara memakai nama hari (Senin, 1 Desember 2026); tanggal lain cukup tanggalnya. */
+const WITH_DAY = /(hari|kegiatan|acara|rapat|pelaksanaan)/;
+
+export function formatValues(fields: TemplateField[], raw: Record<string, unknown>): RenderValues {
+  const out: RenderValues = {};
   for (const f of fields) {
     const v = raw[f.name];
+    if (f.type === 'table') {
+      const rows = Array.isArray(v) ? (v as Record<string, string>[]) : tableRows(typeof v === 'string' ? v : '');
+      const autoCols = (f.columns || []).filter((c) => c.auto).map((c) => c.name);
+      out[f.name] = rows.map((r, i) => {
+        const row = { ...r };
+        for (const c of autoCols) if (!row[c]?.trim()) row[c] = `${i + 1}.`;
+        return row;
+      });
+      continue;
+    }
     if (v == null || v === '') {
       out[f.name] = '';
       continue;
     }
-    if (f.type === 'date') out[f.name] = f.name === 'tanggal' ? tanggalIndo(String(v)) : hariTanggalIndo(String(v));
+    if (f.type === 'date') out[f.name] = WITH_DAY.test(f.name) ? hariTanggalIndo(String(v)) : tanggalIndo(String(v));
     else out[f.name] = String(v);
   }
   return out;
@@ -224,7 +331,16 @@ const ttd: Paragraph[] = [
 ];
 const row = (label: string, ph: string): Paragraph => ({ text: `${label}\t: ${ph}`, align: 'left', tabs: [1800], left: 1800, hanging: 1800, after: 40 });
 
-export const DEFAULT_TEMPLATES: (DefaultTemplate & { paragraphs: Paragraph[] })[] = [
+/**
+ * Template kantor (kop Suku Dinas Pendidikan Wilayah II Jakarta Pusat), dibaca dari assets/templates. Placeholder-nya
+ * memakai nama yang lazim di kantor ({{tujuan_surat}}, {{nomor_klasifikasi}}, {{nomor_urut}}) dan dikenali otomatis.
+ */
+const OFFICE_TEMPLATES: (Omit<DefaultTemplate, 'docx'> & { file: string })[] = [
+  { nama: 'Surat Dinas (kop Sudin)', kode: 'sudin-surat-dinas', jenis: 'Surat Dinas', deskripsi: 'Surat dinas dengan kop kantor: isi bebas dengan tabel, tembusan.', file: 'surat-dinas-sudin.docx' },
+  { nama: 'Balasan Permohonan PKL/Magang', kode: 'sudin-balasan-pkl', jenis: 'Surat Dinas', deskripsi: 'Tanggapan permohonan praktik kerja lapangan, dengan daftar siswa.', kode_klasifikasi: 'HM.03.04', file: 'balasan-pkl.docx' },
+];
+
+export const DEFAULT_TEMPLATES: (Omit<DefaultTemplate, 'docx'> & { paragraphs: Paragraph[] })[] = [
   {
     kode: 'undangan',
     nama: 'Surat Undangan',
@@ -340,8 +456,11 @@ export const docxRenderer: DocumentRenderer = {
   extractFields,
   formatValues,
   render: renderDocx,
+  nomorIsUrut,
   toHtml: docxToHtml,
   toPdf: docxToPdf,
-  build: (paragraphs) => buildDocx(paragraphs as Paragraph[]),
-  defaultTemplates: () => DEFAULT_TEMPLATES,
+  defaultTemplates: () => [
+    ...DEFAULT_TEMPLATES.map(({ paragraphs, ...t }) => ({ ...t, docx: () => buildDocx(paragraphs) })),
+    ...OFFICE_TEMPLATES.map(({ file, ...t }) => ({ ...t, docx: () => fsSync.readFileSync(path.join(process.cwd(), 'assets', 'templates', file)) })),
+  ],
 };

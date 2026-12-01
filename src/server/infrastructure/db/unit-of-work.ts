@@ -7,7 +7,7 @@ import { journalRepo } from '../repositories/journal';
 import { sessionsRepo, settingsRepo, unitsRepo, usersRepo } from '../repositories/people';
 import { dispositionQueries, letterOutQueries, lettersInQueries, taskQueries } from '../queries/lists';
 import { insightQueries, reportQueries } from '../queries/insight';
-import { instansiRepo, refsRepo } from '../repositories/reference';
+import { instansiRepo, klasifikasiRepo, refsRepo } from '../repositories/reference';
 
 /** Semua repositori terikat ke satu pelaksana kueri (pool, atau client dalam transaksi). */
 export function createRepos(db: Db): Repos {
@@ -26,6 +26,7 @@ export function createRepos(db: Db): Repos {
     templates: templatesRepo(db),
     refs: refsRepo(db),
     instansi: instansiRepo(db),
+    klasifikasi: klasifikasiRepo(db),
     lettersInQueries: lettersInQueries(db),
     dispositionQueries: dispositionQueries(db),
     taskQueries: taskQueries(db),

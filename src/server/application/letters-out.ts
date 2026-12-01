@@ -6,7 +6,8 @@ import {
 import { can, is } from '@/domain/roles';
 import { dateStr, int, oneOf, str, today } from '@/domain/validation';
 import { auditFor, runBulk, type Ctx, type Deps } from './context';
-import { refValue } from './reference';
+import { klasifikasiValue, refValue } from './reference';
+import { klasifikasiFromNomor } from '@/domain/reference';
 import type { IncomingFile, LetterOutFilter, LetterOutRecord, Repos } from './ports';
 import { loadLetterIn, loadLetterOut, mentionedUsernames, recomputeStatus, saveAttachment } from './shared';
 
@@ -17,7 +18,7 @@ import { loadLetterIn, loadLetterOut, mentionedUsernames, recomputeStatus, saveA
 type Body = Record<string, unknown>;
 
 const filterOf = (q: Record<string, string | undefined>): LetterOutFilter => ({
-  status: q.status, mine: q.mine === '1', jenis: q.jenis, antrian: q.antrian, q: q.q?.slice(0, 100),
+  status: q.status, mine: q.mine === '1', jenis: q.jenis, klasifikasi: q.klasifikasi?.slice(0, 30), antrian: q.antrian, q: q.q?.slice(0, 100),
   from: dateStr(q.from, 'Dari tanggal', { required: false }),
   to: dateStr(q.to, 'Sampai tanggal', { required: false }),
 });
@@ -31,8 +32,8 @@ export async function list(d: Deps, ctx: Ctx, q: Record<string, string | undefin
 export async function exportRows(d: Deps, ctx: Ctx, q: Record<string, string | undefined>) {
   const rows = await d.uow.read.letterOutQueries.exportRows(ctx.actor, filterOf(q), q);
   return {
-    columns: ['No. Agenda', 'Nomor surat', 'Tanggal', 'Jenis', 'Tujuan', 'Perihal', 'Dicatat oleh', 'Status'],
-    rows: rows.map((x) => [x.no_agenda, x.nomor_surat, x.tgl_surat, x.jenis, x.tujuan, x.perihal, x.pembuat, STATUS_OUT[x.status as StatusOut] ?? x.status]),
+    columns: ['No. Agenda', 'Nomor surat', 'Klasifikasi', 'Tanggal', 'Jenis', 'Tujuan', 'Instansi', 'Unit kerja', 'Perihal', 'Dicatat oleh', 'Status'],
+    rows: rows.map((x) => [x.no_agenda, x.nomor_surat, x.kode_klasifikasi, x.tgl_surat, x.jenis, x.tujuan, x.instansi, x.unit_kerja, x.perihal, x.pembuat, STATUS_OUT[x.status as StatusOut] ?? x.status]),
   };
 }
 export const ids = (d: Deps, ctx: Ctx, q: Record<string, string | undefined>) => d.uow.read.letterOutQueries.ids(ctx.actor, filterOf(q));
@@ -51,11 +52,11 @@ async function nextNomor(r: Repos, tglSurat: string, kode: string | null) {
  * Nomor dari formulir: "manual" memakai nomor yang tertulis di surat; "otomatis" mengambil nomor urut berikutnya.
  * Nomor yang sama tidak boleh dipakai dua surat.
  */
-async function resolveNomor(r: Repos, b: Body, tglSurat: string, exceptId?: number) {
+async function resolveNomor(r: Repos, b: Body, rec: Pick<LetterOutRecord, 'tgl_surat' | 'kode_klasifikasi'>, exceptId?: number) {
   const mode = oneOf(b.nomor_mode || 'manual', ['manual', 'otomatis', 'nanti'] as const, 'Cara memberi nomor');
   if (mode === 'nanti') return null;
   const nomor = mode === 'otomatis'
-    ? await nextNomor(r, tglSurat, str(b.kode_klasifikasi, 'Kode klasifikasi', { max: 20, required: false }))
+    ? await nextNomor(r, rec.tgl_surat, rec.kode_klasifikasi)
     : str(b.nomor_surat, 'Nomor surat', { max: 120 });
   const dup = await r.lettersOut.byNomor(nomor, exceptId);
   if (dup) throw conflict(`Nomor ${nomor} sudah dipakai surat keluar ${dup.no_agenda}`);
@@ -68,6 +69,9 @@ async function recordOf(r: Repos, b: Body): Promise<Omit<LetterOutRecord, 'nomor
   return {
     perihal: str(b.perihal, 'Perihal', { max: 500 }),
     tujuan: str(b.tujuan, 'Tujuan', { max: 500 }),
+    instansi: str(b.instansi, 'Instansi tujuan', { max: 200, required: false }),
+    unit_kerja: str(b.unit_kerja, 'Unit kerja tujuan', { max: 200, required: false }),
+    kode_klasifikasi: await klasifikasiValue(r, b.kode_klasifikasi),
     tgl_surat: dateStr(b.tgl_surat, 'Tanggal surat'),
     jenis: await refValue(r, 'jenis_surat', b.jenis, 'Jenis surat', 'Surat Dinas'),
     sifat: await refValue(r, 'sifat', b.sifat, 'Sifat surat', 'Biasa'),
@@ -76,6 +80,9 @@ async function recordOf(r: Repos, b: Body): Promise<Omit<LetterOutRecord, 'nomor
     penandatangan_id: signer,
   };
 }
+
+/** Kode klasifikasi terdaftar yang tertulis di nomor surat (mis. 0779/PK.00.00), bila klasifikasi tidak dipilih. */
+const kodeInNomor = async (r: Repos, nomor: string) => klasifikasiFromNomor(nomor, (await r.klasifikasi.options()).map((k) => k.kode));
 
 /* ---------- Catat dan ubah ---------- */
 
@@ -87,13 +94,11 @@ export async function create(d: Deps, ctx: Ctx, b: Body, files: IncomingFile[] =
     const letterInId = int(b.letter_in_id, 'Surat masuk', { required: false });
     if (letterInId) await loadLetterIn(r, ctx.actor, letterInId);
     const rec = await recordOf(r, b);
-    const nomor = await resolveNomor(r, b, rec.tgl_surat);
+    const nomor = await resolveNomor(r, b, rec);
+    if (!rec.kode_klasifikasi && nomor) rec.kode_klasifikasi = await kodeInNomor(r, nomor);
     const year = rec.tgl_surat.slice(0, 4);
     const no_agenda = outAgenda(year, await r.journal.nextSeq(`SK-${year}`));
-    const lo = await r.lettersOut.insert({
-      no_agenda, letterInId, jenis: rec.jenis, sifat: rec.sifat, perihal: rec.perihal, tujuan: rec.tujuan, lampiran: rec.lampiran,
-      catatan: rec.catatan, nomorSurat: nomor, tglSurat: rec.tgl_surat, signerId: rec.penandatangan_id, createdBy: ctx.actor.id,
-    });
+    const lo = await r.lettersOut.insert({ ...rec, nomor_surat: nomor, no_agenda, letterInId, createdBy: ctx.actor.id });
     for (const f of files) await saveAttachment(d, r, { file: f, kategori: 'TTD', letterOutId: lo.id, userId: ctx.actor.id });
     await r.journal.event({
       letterInId, letterOutId: lo.id, userId: ctx.actor.id, tipe: 'surat_keluar',
@@ -112,7 +117,8 @@ export async function update(d: Deps, ctx: Ctx, id: number, b: Body) {
     if (!canEditOut(ctx.actor, lo)) throw forbidden('Surat tidak dapat diubah pada status ini');
     const rec = await recordOf(r, b);
     // Nomor yang sudah ada hanya diganti bila diminta; surat tanpa nomor dapat diberi nomor di sini.
-    const nomor = b.nomor_mode === 'tetap' && lo.nomor_surat ? lo.nomor_surat : await resolveNomor(r, b, rec.tgl_surat, id);
+    const nomor = b.nomor_mode === 'tetap' && lo.nomor_surat ? lo.nomor_surat : await resolveNomor(r, b, rec, id);
+    if (!rec.kode_klasifikasi && nomor) rec.kode_klasifikasi = await kodeInNomor(r, nomor);
     await r.lettersOut.updateRecord(id, { ...rec, nomor_surat: nomor });
     await r.journal.event({ letterInId: lo.letter_in_id, letterOutId: id, userId: ctx.actor.id, tipe: 'surat_keluar', teks: `Data surat diperbarui${nomor && nomor !== lo.nomor_surat ? `, nomor ${nomor}` : ''}` });
     await auditFor(r, ctx, 'SURAT_KELUAR_DIUBAH', 'letter_out', id, { nomor });

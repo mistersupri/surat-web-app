@@ -4,10 +4,10 @@ import { api, qs } from '@/lib/api-client';
 import type { LetterOutAbilities } from '@/domain/letter-out';
 import type { Page } from '@/features/letters-in/api';
 
-export interface LetterOutRow { id: number; no_agenda: string; nomor_surat: string | null; jenis: string; perihal: string; tujuan: string; status: string; statusLabel: string; tgl_surat: string; pembuat: string; asal_agenda: string | null }
+export interface LetterOutRow { id: number; no_agenda: string; nomor_surat: string | null; jenis: string; perihal: string; tujuan: string; instansi: string | null; unit_kerja: string | null; kode_klasifikasi: string | null; status: string; statusLabel: string; tgl_surat: string; pembuat: string; asal_agenda: string | null }
 export interface LetterOutDetail {
   letter: {
-    id: number; no_agenda: string; nomor_surat: string | null; jenis: string; sifat: string; perihal: string; tujuan: string; lampiran: string | null; catatan: string | null;
+    id: number; no_agenda: string; nomor_surat: string | null; jenis: string; sifat: string; perihal: string; tujuan: string; instansi: string | null; unit_kerja: string | null; kode_klasifikasi: string | null; lampiran: string | null; catatan: string | null;
     status: string; statusLabel: string; tgl_surat: string; pembuat: string; letter_in_id: number | null; penandatangan_id: number | null;
     sent_at: string | null; sent_method: string | null; batal_alasan: string | null;
   };

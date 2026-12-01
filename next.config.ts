@@ -32,7 +32,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     // pdfkit membaca file metrik huruf (.afm) dari foldernya sendiri saat membuat PDF ekspor.
     // OCR dipanggil dari use case bersama, jadi disertakan untuk semua rute API (berkas yang sama hanya disalin sekali).
-    '/api/**': ['./node_modules/pdfkit/js/data/**', './node_modules/@tesseract.js-data/ind/4.0.0_best_int/**', ...packageClosure('tesseract.js'), './node_modules/mupdf/dist/**'],
+    // Template DOCX kantor (assets/templates) dibaca saat data dasar disiapkan.
+    '/api/**': ['./assets/templates/**', './node_modules/pdfkit/js/data/**', './node_modules/@tesseract.js-data/ind/4.0.0_best_int/**', ...packageClosure('tesseract.js'), './node_modules/mupdf/dist/**'],
   },
   serverExternalPackages: ['sharp', 'tesseract.js', '@tesseract.js-data/ind', '@tesseract.js-data/eng', 'pg', 'mammoth', 'docxtemplater', 'pizzip', 'qrcode', 'mupdf', 'pdfkit', 'exceljs'],
   reactStrictMode: true,

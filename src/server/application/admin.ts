@@ -3,7 +3,7 @@ import { can, ROLE_LABEL, ROLES } from '@/domain/roles';
 import { csvList, int, oneOf, str } from '@/domain/validation';
 import { withBrandingDefaults, type Branding } from '@/domain/branding';
 import { auditFor, runBulk, runRows, type Ctx, type Deps } from './context';
-import type { IncomingFile } from './ports';
+import type { IncomingFile, Repos } from './ports';
 
 type Body = Record<string, unknown>;
 const requireAdmin = (ctx: Ctx) => { if (!can.admin(ctx.actor)) throw forbidden(); };
@@ -47,12 +47,16 @@ const password = (v: unknown, name: string) => {
   return pw;
 };
 
+/** Pengguna hanya boleh berada di unit kerja kantor sendiri, bukan unit instansi lain. */
+const UNIT_PENGGUNA = 'Unit kerja pengguna harus unit kantor sendiri yang masih dipakai';
+
 export async function createUser(d: Deps, ctx: Ctx, b: Body) {
   requireAdmin(ctx);
   const data = userBody(b, true);
   const hash = await d.passwords.hash(password(b.password, 'Kata sandi awal'));
   return d.uow.run(async (r) => {
     if (await r.users.usernameExists(data.username)) throw invalid('Nama pengguna sudah dipakai');
+    if (data.unit_id && !(await r.units.isActive(data.unit_id))) throw invalid(UNIT_PENGGUNA);
     const id = await r.users.insert({ ...data, password_hash: hash });
     await auditFor(r, ctx, 'USER_DIBUAT', 'user', id, { username: data.username, role: data.role });
     return { id };
@@ -66,6 +70,7 @@ export async function updateUser(d: Deps, ctx: Ctx, id: number, b: Body) {
   if (id === ctx.actor.id && (!aktif || data.role !== 'superadmin')) throw invalid('Anda tidak dapat menonaktifkan atau menurunkan peran akun sendiri');
   const hash = b.password ? await d.passwords.hash(password(b.password, 'Kata sandi')) : null;
   await d.uow.run(async (r) => {
+    if (data.unit_id && !(await r.units.isInternal(data.unit_id))) throw invalid(UNIT_PENGGUNA);
     if (!(await r.users.update(id, { ...data, aktif }))) throw notFound();
     if (!aktif) await r.sessions.deleteForUser(id);
     if (hash) {
@@ -115,39 +120,80 @@ export async function exportUsers(d: Deps, ctx: Ctx, q: Record<string, string | 
 
 /* ---------- Unit kerja ---------- */
 
-export const listUnits = (d: Deps) => d.uow.read.units.list();
+/** Unit kerja, opsional untuk satu instansi. Unit kantor sendiri dipakai untuk pengguna dan disposisi. */
+export const listUnits = (d: Deps, q: Record<string, string | undefined> = {}) =>
+  d.uow.read.units.list(int(q.instansi, 'Instansi', { required: false }));
+
+/** Kode unik dari singkatan nama, bila admin tidak mengisinya (unit instansi lain jarang perlu kode). */
+async function autoKode(r: Repos, nama: string) {
+  const base = (nama.match(/[A-Za-z0-9]+/g) || ['UNIT']).map((w) => w[0]).join('').toUpperCase().slice(0, 8) || 'UNIT';
+  for (let i = 0; i < 200; i++) {
+    const k = i ? `${base}${i + 1}` : base;
+    if (!(await r.units.codeExists(k))) return k;
+  }
+  throw invalid('Isi kode unit secara manual');
+}
+
+/** Instansi pemilik unit; kosong = instansi kantor sendiri. */
+async function unitInstansi(r: Repos, raw: unknown) {
+  const id = int(raw, 'Instansi', { required: false });
+  if (id) {
+    if (!(await r.instansi.find(id))) throw invalid('Instansi tidak ditemukan');
+    return id;
+  }
+  const inst = (await r.settings.get<Record<string, string>>('instansi')) || {};
+  return r.instansi.ensureOwn(inst.nama || 'Kantor', inst.alamat || null);
+}
 
 export async function createUnit(d: Deps, ctx: Ctx, b: Body) {
-  requireAdmin(ctx);
-  const nama = str(b.nama, 'Nama unit', { max: 120 });
-  const kode = str(b.kode, 'Kode unit', { max: 20 }).toUpperCase();
+  if (!can.manageIn(ctx.actor)) throw forbidden();
+  const nama = str(b.nama, 'Nama unit', { max: 160 });
+  const kodeRaw = str(b.kode, 'Kode unit', { max: 20, required: false })?.toUpperCase() || null;
   return d.uow.run(async (r) => {
-    if (await r.units.codeExists(kode)) throw invalid('Kode unit sudah dipakai');
-    const id = await r.units.insert(nama, kode);
-    await auditFor(r, ctx, 'UNIT_DIBUAT', 'unit', id, { nama, kode });
+    const instansiId = await unitInstansi(r, b.instansi_id);
+    const own = (await r.instansi.find(instansiId))?.milik_sendiri;
+    // Pengguna dan disposisi hanya ke unit kantor sendiri; mengelolanya tetap tugas admin.
+    if (own && !can.admin(ctx.actor)) throw forbidden('Hanya admin yang dapat menambah unit kerja kantor sendiri');
+    if (await r.units.idByName(instansiId, nama)) throw invalid(`Unit "${nama}" sudah ada pada instansi ini`);
+    if (kodeRaw && await r.units.codeExists(kodeRaw)) throw invalid('Kode unit sudah dipakai');
+    const kode = kodeRaw || await autoKode(r, nama);
+    const id = await r.units.insert(nama, kode, instansiId);
+    await auditFor(r, ctx, 'UNIT_DIBUAT', 'unit', id, { nama, kode, instansi_id: instansiId });
     return { id };
   });
 }
 
 export async function updateUnit(d: Deps, ctx: Ctx, id: number, b: Body) {
   requireAdmin(ctx);
-  const nama = str(b.nama, 'Nama unit', { max: 120 });
+  const nama = str(b.nama, 'Nama unit', { max: 160 });
   const aktif = b.aktif !== false;
   await d.uow.run(async (r) => {
-    if (!(await r.units.update(id, nama, aktif))) throw notFound();
-    await auditFor(r, ctx, 'UNIT_DIUBAH', 'unit', id, { nama, aktif });
+    const instansiId = await unitInstansi(r, b.instansi_id);
+    const other = await r.units.idByName(instansiId, nama);
+    if (other && other !== id) throw invalid(`Unit "${nama}" sudah ada pada instansi ini`);
+    if (!(await r.units.update(id, nama, aktif, instansiId))) throw notFound();
+    await auditFor(r, ctx, 'UNIT_DIUBAH', 'unit', id, { nama, aktif, instansi_id: instansiId });
   });
 }
 
+/** Impor kolom: Instansi (kosong = kantor sendiri), Nama, Kode (opsional). Instansi yang belum ada dibuat. */
 export function importUnits(d: Deps, ctx: Ctx, rows: Record<string, string>[]) {
-  requireAdmin(ctx);
-  return runRows(rows, (x) => createUnit(d, ctx, { kode: x.kode || x.kode_unit, nama: x.nama || x.nama_unit }));
+  if (!can.manageIn(ctx.actor)) throw forbidden();
+  return runRows(rows, async (x) => {
+    const namaInstansi = (x.instansi || x.nama_instansi || '').trim();
+    let instansiId: number | null = null;
+    if (namaInstansi) {
+      instansiId = await d.uow.run(async (r) => (await r.instansi.idByName(namaInstansi))
+        ?? r.instansi.insert({ nama: namaInstansi.slice(0, 200), singkatan: null, alamat: null, telepon: null, email: null }));
+    }
+    return createUnit(d, ctx, { kode: x.kode || x.kode_unit, nama: x.nama || x.nama_unit || x.unit_kerja, instansi_id: instansiId });
+  });
 }
 
 export async function exportUnits(d: Deps, ctx: Ctx) {
   requireAdmin(ctx);
   const rows = await d.uow.read.units.list() as Record<string, unknown>[];
-  return { columns: ['Kode', 'Nama', 'Pengguna aktif', 'Aktif'], rows: rows.map((u) => [u.kode, u.nama, u.jumlah_pengguna, u.aktif ? 'Ya' : 'Tidak']) };
+  return { columns: ['Instansi', 'Kode', 'Nama', 'Pengguna aktif', 'Aktif'], rows: rows.map((u) => [u.instansi_nama, u.kode, u.nama, u.jumlah_pengguna, u.aktif ? 'Ya' : 'Tidak']) };
 }
 
 /* ---------- Pengaturan ---------- */

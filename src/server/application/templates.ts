@@ -94,6 +94,14 @@ export async function updateFields(d: Deps, ctx: Ctx, id: number, vid: number, b
     const fields = v.fields.map((f) => {
       const n = incoming.find((x) => x.name === f.name);
       if (!n || f.sistem) return f;
+      if (f.type === 'table') {
+        // Tabel berulang tetap tabel; judul tabel dan judul kolomnya dapat diubah.
+        const cols = Array.isArray(n.columns) ? n.columns : [];
+        return {
+          ...f, label: str(n.label, `Label ${f.name}`, { max: 120 }), required: Boolean(n.required),
+          columns: (f.columns || []).map((c) => ({ ...c, label: str(cols.find((x) => x?.name === c.name)?.label ?? c.label, `Kolom ${c.name}`, { max: 60 }) })),
+        };
+      }
       return { ...f, label: str(n.label, `Label ${f.name}`, { max: 80 }), type: oneOf(n.type, ['text', 'textarea', 'rich', 'date'] as const, 'Jenis isian'), required: Boolean(n.required) };
     });
     await r.templates.setFields(vid, fields);
@@ -112,7 +120,9 @@ export async function downloadVersion(d: Deps, ctx: Ctx, id: number, vid: number
 export async function previewVersion(d: Deps, _ctx: Ctx, id: number, vid: number) {
   const v = await d.uow.read.templates.versionOf(id, vid);
   if (!v) throw notFound();
-  const values = Object.fromEntries(v.fields.map((f) => [f.name, `[${f.name}]`]));
+  const values = Object.fromEntries(v.fields.map((f) => [f.name, f.type === 'table'
+    ? [Object.fromEntries((f.columns || []).map((c) => [c.name, `[${c.name}]`]))]
+    : `[${f.name}]`]));
   return { html: await d.documents.toHtml(d.documents.render(await d.files.read(v.file_path), values)) };
 }
 
