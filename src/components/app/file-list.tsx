@@ -4,7 +4,7 @@ import { fmtDate, fmtSize } from '@/lib/format';
 
 export interface FileItem { id: number; nama: string; kategori: string; versi: number; ukuran: number; uploader?: string | null; created_at: string }
 
-const KATEGORI: Record<string, string> = { SURAT: 'Surat masuk', PENDUKUNG: 'Pendukung', HASIL: 'Hasil pekerjaan', DRAF: 'Draf', FINAL: 'Dokumen akhir', BUKTI: 'Bukti', TTD: 'Bertanda tangan', DISPOSISI: 'Disposisi' };
+const KATEGORI: Record<string, string> = { SURAT: 'Surat masuk', PENDUKUNG: 'Pendukung', HASIL: 'Hasil pekerjaan', DRAF: 'Draf', FINAL: 'Dokumen akhir', BUKTI: 'Bukti', TTD: 'Bertanda tangan', PARAF: 'Berparaf pejabat', DISPOSISI: 'Surat disposisi' };
 
 export function FileList({ files, empty = 'Belum ada dokumen.' }: { files: FileItem[]; empty?: string }) {
   if (!files.length) return <p className="text-sm text-muted-foreground">{empty}</p>;

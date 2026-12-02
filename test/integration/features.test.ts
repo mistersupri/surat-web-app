@@ -7,7 +7,7 @@ import { startServer, type TestServer } from './support/server';
 const demo: any = demoModule;
 const S: any = demo.Session;
 let srv: TestServer; let url: string;
-let tu: any; let pm: any; let kasi: any; let andi: any;
+let tu: any; let pm: any; let kasi: any; let andi: any; let penaklik: any;
 
 
 const letterForm = (n: number | string, extra: Record<string, string> = {}) => {
@@ -20,7 +20,7 @@ const expectStatus = async (p: Promise<unknown>, status: number) => assert.rejec
 beforeAll(async () => {
   srv = await startServer('surat_test2', { TRUST_PROXY: 'true' });
   url = srv.url;
-  [tu, pm, kasi, andi] = await Promise.all(['tu', 'pimpinan', 'kasi.data', 'andi'].map((n) => new S(url, n).login()));
+  [tu, pm, kasi, andi, penaklik] = await Promise.all(['tu', 'pimpinan', 'kasi.data', 'andi', 'penaklik'].map((n) => new S(url, n).login()));
 });
 
 afterAll(async () => {
@@ -61,15 +61,21 @@ test('aksi massal: sebagian berhasil, yang gagal dilaporkan, tidak ada yang rusa
   assert.equal(r.gagal, 1);
   assert.equal(r.results.find((x) => x.id === first[0]).ok, false);
   const d = await tu.get(`/api/letters-in/${first[3]}`);
-  assert.equal(d.letter.status, 'MENUNGGU_DISPOSISI');
+  assert.equal(d.letter.status, 'MENUNGGU_TINJAUAN');
   await expectStatus(andi.post('/api/letters-in/bulk/teruskan', { ids: first }), 403);
   await expectStatus(tu.post('/api/letters-in/bulk/teruskan', { ids: [] }), 400);
   await expectStatus(tu.post('/api/letters-in/bulk/teruskan', { ids: Array.from({ length: 201 }, (_, i) => i + 1) }), 400);
 });
 
 test('disposisi massal oleh pimpinan, lalu terima massal oleh pejabat', async () => {
-  const ids = (await pm.get('/api/letters-in/ids?status=MENUNGGU_DISPOSISI')).ids.slice(0, 4);
+  const ids = (await pm.get('/api/letters-in/ids?status=MENUNGGU_TINJAUAN')).ids.slice(0, 4);
   assert.equal(ids.length, 4);
+  // Disposisi baru dapat dibuat setelah penaklik menyetujui dan surat disposisi diunggah.
+  for (const id of ids) {
+    await penaklik.post(`/api/letters-in/${id}/tinjau`, { aksi: 'setuju' });
+    const f = new FormData(); f.append('kategori', 'DISPOSISI'); f.append('files', new Blob(['%PDF-1.4 d']), 'd.pdf');
+    await tu.call('POST', `/api/letters-in/${id}/lampiran`, f);
+  }
   const unit = (await tu.get('/api/units')).find((u) => u.kode === 'DATA').id;
   const tomorrow = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
   await expectStatus(tu.post('/api/letters-in/bulk/disposisi', { ids, to_unit_ids: [unit], tindakan: ['Untuk diketahui'], instruksi: 'x', deadline: tomorrow }), 403);

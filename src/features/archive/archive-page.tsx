@@ -2,188 +2,344 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDownIcon, ChevronRightIcon, XIcon } from 'lucide-react';
+import { PlusIcon, XIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Input, NativeSelect } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input, NativeSelect, Textarea } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { FilterPanel, PagerFull, SortHead } from '@/components/app/data-table';
+import { ActionDialog } from '@/components/app/action-dialog';
+import { ExportMenu, FilterPanel, ImportButton, PagerFull, SortHead } from '@/components/app/data-table';
+import { DeleteDialog } from '@/components/app/delete-dialog';
 import { Field } from '@/components/app/form-field';
 import { FilterButtons, SearchForm } from '@/components/app/list-controls';
 import { Page, PageHeader, Panel, Section } from '@/components/app/page';
 import { Async, Empty, Loading } from '@/components/app/states';
 import { Stamp } from '@/components/app/status';
+import { useAction } from '@/components/app/use-action';
 import { useListState } from '@/components/app/use-list-state';
+import { useUser } from '@/components/app/user-context';
 import { BULAN } from '@/domain/calendar';
 import { SIFAT } from '@/domain/letter-in';
 import { REF_KATEGORI } from '@/domain/reference';
+import { can } from '@/domain/roles';
 import { useRefValues } from '@/features/reference/api';
 import { KlasifikasiField } from '@/features/reference/pickers';
 import { api, qs } from '@/lib/api-client';
-import { fmtDate } from '@/lib/format';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 
-interface Year { tahun: number; masuk: { bulan: number; nama: string; jumlah: number }[]; keluar: { bulan: number; nama: string; jumlah: number }[] }
-interface Item { id: number; no_agenda: string; nomor: string | null; perihal: string; pihak: string; tanggal: string; dokumen: number }
-interface Hit extends Item { arah: 'masuk' | 'keluar'; jenis: string; kode_klasifikasi: string | null; sifat: string; status: string }
-type Arah = 'semua' | 'masuk' | 'keluar';
+interface Berkas { id: number; nomor: string; judul: string; kode_klasifikasi: string | null; tahun: number; lokasi: string | null; keterangan: string | null; aktif: boolean; jumlah_isi: number }
+interface Isi { id: number; arah: 'masuk' | 'keluar'; letter_id: number; urutan: number; keterangan: string | null; no_agenda: string; nomor: string | null; perihal: string; jenis: string; tanggal: string; pihak: string }
+interface Hit { arah: 'masuk' | 'keluar'; id: number; dibuat: string; no_agenda: string; nomor: string | null; perihal: string; pihak: string; tanggal: string; jenis: string; kode_klasifikasi: string | null; sifat: string; status: string; dokumen: number }
+interface Pg<T> { items: T[]; total: number; page: number; pageSize: number }
 
-const EMPTY_F = { tahun: '', bulan: '', dari: '', sampai: '', jenis: '', klasifikasi: '', sifat: '', instansi: '' };
-const FILTER_LABEL: Record<keyof typeof EMPTY_F, string> = { tahun: 'Tahun', bulan: 'Bulan', dari: 'Dari', sampai: 'Sampai', jenis: 'Jenis', klasifikasi: 'Klasifikasi', sifat: 'Sifat', instansi: 'Instansi' };
+const KEYS = ['arsip-berkas', 'arsip-isi', 'arsip-cari'];
 const hrefOf = (arah: 'masuk' | 'keluar', id: number) => (arah === 'masuk' ? `/surat-masuk/${id}` : `/surat-keluar/${id}`);
-
-function Month({ tahun, jenis, bulan, nama, jumlah }: { tahun: number; jenis: 'masuk' | 'keluar'; bulan: number; nama: string; jumlah: number }) {
-  const [open, setOpen] = useState(false);
-  const q = useQuery({ queryKey: ['arsip-daftar', tahun, jenis, bulan], queryFn: () => api.get<Item[]>(`/arsip/daftar${qs({ tahun, jenis, bulan })}`), enabled: open });
-  const id = `arsip-${tahun}-${jenis}-${bulan}`;
-  return (
-    <li className="border-t border-line first:border-t-0">
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}
-        className="flex min-h-12 w-full cursor-pointer items-center gap-3 px-1 text-left font-semibold hover:bg-muted">
-        {open ? <ChevronDownIcon className="size-5" aria-hidden /> : <ChevronRightIcon className="size-5" aria-hidden />}
-        {nama} <span className="ml-auto text-sm font-medium text-muted-foreground">{jumlah} surat</span>
-      </button>
-      {open && (
-        <div id={id} className="pb-4 pl-8">
-          {q.isPending ? <Loading rows={1} /> : (
-            <ul className="flex flex-col gap-3">
-              {(q.data || []).map((r) => (
-                <li key={r.id} className="flex min-w-0 flex-col">
-                  <Link href={hrefOf(jenis, r.id)} className="font-semibold [overflow-wrap:anywhere]">{r.perihal}</Link>
-                  <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{r.no_agenda}, {r.nomor || 'belum bernomor'}, {r.pihak}, {fmtDate(r.tanggal)}. {r.dokumen} dokumen.</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-    </li>
-  );
-}
-
-/** Hasil penyaringan arsip: tabel di layar lebar, kartu ringkas di ponsel. */
-function Results({ ls, params }: { ls: ReturnType<typeof useListState<Arah>>; params: Record<string, string | number> }) {
-  const q = useQuery({ queryKey: ['arsip-cari', params], queryFn: () => api.get<{ items: Hit[]; total: number; page: number; pageSize: number }>(`/arsip/cari${qs(params)}`), placeholderData: (p) => p });
-  return (
-    <Async q={q} isEmpty={(d) => d.items.length === 0} empty={<div className="p-4"><Empty title="Tidak ada surat yang cocok" text="Ubah atau hapus sebagian filter." /></div>}>
-      {(d) => (
-        <>
-          <div className="hidden md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <SortHead col="tanggal" ls={ls}>Tanggal</SortHead>
-                  <SortHead col="perihal" ls={ls}>Perihal dan pihak</SortHead>
-                  <SortHead col="nomor" ls={ls}>Nomor</SortHead>
-                  <TableHead>Jenis</TableHead>
-                  <TableHead className="text-right">Dokumen</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {d.items.map((r) => (
-                  <TableRow key={`${r.arah}-${r.id}`}>
-                    <TableCell className="whitespace-nowrap">{fmtDate(r.tanggal)}<span className="block"><Badge tone={r.arah === 'masuk' ? 'accent' : 'yellow'}>{r.arah === 'masuk' ? 'Masuk' : 'Keluar'}</Badge></span></TableCell>
-                    <TableCell className="max-w-md">
-                      <Link href={hrefOf(r.arah, r.id)} className="line-clamp-2 font-semibold text-foreground no-underline hover:underline">{r.perihal}</Link>
-                      <span className="block truncate text-muted-foreground">{r.arah === 'masuk' ? 'Dari' : 'Kepada'} {r.pihak}</span>
-                    </TableCell>
-                    <TableCell><Stamp>{r.no_agenda}</Stamp><span className="block text-sm text-muted-foreground [overflow-wrap:anywhere]">{r.nomor || 'Belum bernomor'}</span></TableCell>
-                    <TableCell>{r.jenis}{r.kode_klasifikasi && <span className="block font-mono text-sm text-muted-foreground">{r.kode_klasifikasi}</span>}</TableCell>
-                    <TableCell className="text-right tabular-nums">{r.dokumen}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-          <ul className="flex flex-col divide-y divide-line md:hidden">
-            {d.items.map((r) => (
-              <li key={`${r.arah}-${r.id}`} className="flex min-w-0 flex-col gap-1 p-4">
-                <span className="flex flex-wrap items-center gap-2 text-sm"><Badge tone={r.arah === 'masuk' ? 'accent' : 'yellow'}>{r.arah === 'masuk' ? 'Masuk' : 'Keluar'}</Badge>{fmtDate(r.tanggal)} · {r.jenis}</span>
-                <Link href={hrefOf(r.arah, r.id)} className="font-semibold [overflow-wrap:anywhere]">{r.perihal}</Link>
-                <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{r.nomor || r.no_agenda} · {r.pihak}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="border-t border-line p-4"><PagerFull page={d.page} pageSize={d.pageSize} total={d.total} onPage={(p) => ls.set({ halaman: p })} onSize={(n) => ls.set({ baris: n })} /></div>
-        </>
-      )}
-    </Async>
-  );
-}
+const KATEGORI = { masuk: 'Surat masuk', keluar: 'Surat keluar' } as const;
+const KategoriBadge = ({ arah }: { arah: 'masuk' | 'keluar' }) => <Badge tone={arah === 'masuk' ? 'accent' : 'yellow'}>{KATEGORI[arah]}</Badge>;
 
 /**
- * Arsip surat. Tanpa filter: tersusun menurut tahun dan bulan seperti lemari arsip. Dengan filter (tahun, bulan,
- * rentang tanggal, jenis, klasifikasi, sifat, instansi, kata kunci): daftar surat masuk dan keluar yang cocok.
+ * Arsip dalam tiga bagian: daftar berkas (map arsip), daftar isi berkas (surat di dalam satu berkas, lengkap dengan kategori
+ * suratnya), dan tabel seluruh surat (masuk dan keluar bersama). Tiap bagian punya impor dan ekspor sendiri.
  */
 export function ArchivePage() {
-  const ls = useListState<Arah>('semua', { sort: 'tanggal', dir: 'desc' });
-  const { view, q, page, size, sort, dir, filters, set } = ls;
-  const tree = useQuery({ queryKey: ['arsip'], queryFn: () => api.get<Year[]>('/arsip') });
+  const user = useUser();
+  const manage = can.archive(user);
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <Page wide>
+      <PageHeader title="Arsip" intro="Susun surat ke dalam berkas arsip, lihat isi tiap berkas, dan telusuri seluruh surat masuk dan keluar dalam satu tabel." />
+      <BerkasSection manage={manage} open={open} onOpen={setOpen} />
+      <IsiSection manage={manage} berkasId={open} onClose={() => setOpen(null)} />
+      <SuratSection />
+    </Page>
+  );
+}
+
+/* ---------- 1. Daftar berkas ---------- */
+
+function BerkasSection({ manage, open, onOpen }: { manage: boolean; open: number | null; onOpen: (id: number | null) => void }) {
+  const [q, setQ] = useState('');
+  const [tahun, setTahun] = useState('');
+  const [view, setView] = useState<'aktif' | 'semua'>('semua');
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(10);
+  const [edit, setEdit] = useState<Berkas | 'baru' | null>(null);
+  const [del, setDel] = useState<Berkas | null>(null);
+  const params = { q, tahun, aktif: view === 'aktif' ? '1' : '', page, pageSize: size };
+  const list = useQuery({ queryKey: ['arsip-berkas', params], queryFn: () => api.get<Pg<Berkas>>(`/arsip/berkas${qs(params)}`), placeholderData: (p) => p });
+  const years = Array.from({ length: 8 }, (_, i) => new Date().getFullYear() - i);
+  return (
+    <Section title="Daftar berkas" id="berkas" intro="Berkas adalah map arsip: nomor, judul, klasifikasi, tahun, dan lokasi simpannya."
+      action={(
+        <div className="no-print flex flex-wrap gap-2">
+          {manage && <ImportButton label="Impor Berkas" path="/arsip/berkas/impor" title="Impor daftar berkas dari Excel" desc="Kolom: Nomor berkas, Judul, Tahun, Klasifikasi, Lokasi simpan, Keterangan. Berkas dengan tahun dan nomor yang sama diperbarui." keys={KEYS} />}
+          <ExportMenu label="Ekspor Berkas" path="/arsip/berkas" params={{ q, tahun, aktif: params.aktif }} />
+          {manage && <Button onClick={() => setEdit('baru')}><PlusIcon aria-hidden /> Tambah Berkas</Button>}
+        </div>
+      )}>
+      <Panel>
+        <div className="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-center lg:justify-between">
+          <FilterButtons label="Tampilkan berkas" value={view} onChange={(v) => { setView(v as 'aktif' | 'semua'); setPage(1); }} options={[{ value: 'semua', label: 'Semua' }, { value: 'aktif', label: 'Masih terbuka' }]} />
+          <div className="flex flex-wrap items-center gap-2">
+            <NativeSelect aria-label="Tahun berkas" className="w-36" value={tahun} onChange={(e) => { setTahun(e.target.value); setPage(1); }}><option value="">Semua tahun</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</NativeSelect>
+            <SearchForm value={q} onSearch={(v) => { setQ(v); setPage(1); }} label="Cari berkas" placeholder="Nomor, judul, atau lokasi" className="sm:w-72" />
+          </div>
+        </div>
+        <Async q={list} isEmpty={(d) => d.items.length === 0} empty={<div className="p-4"><Empty title={q || tahun ? 'Tidak ada berkas yang cocok' : 'Belum ada berkas'} text={manage ? 'Tambahkan berkas satu per satu, atau impor daftar berkas dari Excel.' : 'Tata Usaha atau penaklik menyusun berkas arsip.'} /></div>}>
+          {(d) => (
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Nomor</TableHead>
+                    <TableHead>Judul berkas</TableHead>
+                    <TableHead className="hidden md:table-cell">Klasifikasi</TableHead>
+                    <TableHead className="hidden sm:table-cell">Tahun</TableHead>
+                    <TableHead className="hidden lg:table-cell">Lokasi simpan</TableHead>
+                    <TableHead className="text-right">Surat</TableHead>
+                    <TableHead className="text-right"><span className="sr-only">Tindakan</span></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {d.items.map((b) => (
+                    <TableRow key={b.id} data-state={open === b.id ? 'selected' : undefined}>
+                      <TableCell className="whitespace-nowrap"><Stamp>{b.nomor}</Stamp></TableCell>
+                      <TableCell className="max-w-md"><span className="flex flex-wrap items-center gap-2 font-semibold [overflow-wrap:anywhere]">{b.judul}{!b.aktif && <Badge tone="late">Ditutup</Badge>}</span>{b.keterangan && <span className="block truncate text-muted-foreground">{b.keterangan}</span>}</TableCell>
+                      <TableCell className="hidden font-mono md:table-cell">{b.kode_klasifikasi || '-'}</TableCell>
+                      <TableCell className="hidden sm:table-cell">{b.tahun}</TableCell>
+                      <TableCell className="hidden lg:table-cell">{b.lokasi || '-'}</TableCell>
+                      <TableCell className="text-right tabular-nums">{b.jumlah_isi}</TableCell>
+                      <TableCell className="text-right">
+                        <span className="inline-flex flex-wrap justify-end gap-2">
+                          <Button size="sm" variant={open === b.id ? 'default' : 'outline'} onClick={() => { onOpen(b.id); document.getElementById('isi')?.scrollIntoView({ behavior: 'smooth' }); }} aria-label={`Lihat isi berkas ${b.nomor}`}>Isi</Button>
+                          {manage && <Button size="sm" variant="outline" onClick={() => setEdit(b)} aria-label={`Ubah berkas ${b.nomor}`}>Ubah</Button>}
+                          {manage && <Button size="sm" variant="destructive" onClick={() => setDel(b)} aria-label={`Hapus berkas ${b.nomor}`}>Hapus</Button>}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <div className="border-t border-line p-4"><PagerFull page={d.page} pageSize={d.pageSize} total={d.total} onPage={setPage} onSize={(n) => { setSize(n); setPage(1); }} /></div>
+            </>
+          )}
+        </Async>
+      </Panel>
+      {edit && <BerkasDialog item={edit === 'baru' ? null : edit} onClose={() => setEdit(null)} />}
+      {del && (
+        <DeleteDialog open onOpenChange={(o) => !o && setDel(null)} title={`Hapus berkas ${del.nomor}?`} path={`/arsip/berkas/${del.id}`} keys={KEYS} success="Berkas sudah dihapus."
+          description={`Hanya berkas yang dihapus. ${del.jumlah_isi ? `${del.jumlah_isi} surat di dalamnya tetap ada di Surat Masuk dan Surat Keluar.` : 'Surat tidak terpengaruh.'} Untuk menyimpan berkas tanpa memakainya lagi, pakai Ubah lalu hilangkan centang "Masih terbuka".`}
+          onDone={() => open === del.id && onOpen(null)} />
+      )}
+    </Section>
+  );
+}
+
+function BerkasDialog({ item, onClose }: { item: Berkas | null; onClose: () => void }) {
+  const [v, setV] = useState({ nomor: item?.nomor || '', judul: item?.judul || '', tahun: String(item?.tahun || new Date().getFullYear()), kode_klasifikasi: item?.kode_klasifikasi || '', lokasi: item?.lokasi || '', keterangan: item?.keterangan || '', aktif: item?.aktif ?? true });
+  const [err, setErr] = useState('');
+  const save = useAction(() => (item ? api.put(`/arsip/berkas/${item.id}`, v) : api.post('/arsip/berkas', v)), { success: item ? 'Berkas disimpan.' : 'Berkas ditambahkan.', keys: KEYS, onDone: onClose });
+  const put = (k: 'nomor' | 'judul' | 'tahun' | 'lokasi' | 'keterangan') => (e: { target: { value: string } }) => setV((s) => ({ ...s, [k]: e.target.value }));
+  return (
+    <ActionDialog open onOpenChange={(o) => !o && onClose()} title={item ? `Ubah berkas ${item.nomor}` : 'Tambah berkas'} error={err || save.error?.message} confirmLabel={item ? 'Simpan perubahan' : 'Tambah berkas'} pending={save.isPending}
+      onConfirm={() => { if (!v.nomor.trim() || !v.judul.trim()) return setErr('Nomor dan judul berkas wajib diisi.'); setErr(''); save.mutate(); }}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Nomor berkas" required>{(p) => <Input {...p} value={v.nomor} onChange={put('nomor')} />}</Field>
+        <Field label="Tahun" required>{(p) => <Input {...p} type="number" inputMode="numeric" value={v.tahun} onChange={put('tahun')} />}</Field>
+        <Field className="sm:col-span-2" label="Judul berkas" required>{(p) => <Input {...p} value={v.judul} onChange={put('judul')} />}</Field>
+        <KlasifikasiField className="sm:col-span-2" value={v.kode_klasifikasi} onChange={(x) => setV((s) => ({ ...s, kode_klasifikasi: x }))} hint="Kode klasifikasi arsip untuk isi berkas ini." />
+        <Field className="sm:col-span-2" label="Lokasi simpan" hint="Contoh: Lemari A, rak 2, boks 5.">{(p) => <Input {...p} value={v.lokasi} onChange={put('lokasi')} />}</Field>
+        <Field className="sm:col-span-2" label="Keterangan">{(p) => <Textarea {...p} rows={2} value={v.keterangan} onChange={put('keterangan')} />}</Field>
+        {item && <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm sm:col-span-2"><Checkbox checked={v.aktif} onCheckedChange={(c) => setV((s) => ({ ...s, aktif: c === true }))} /> Masih terbuka (belum ditutup)</label>}
+      </div>
+    </ActionDialog>
+  );
+}
+
+/* ---------- 2. Daftar isi berkas ---------- */
+
+function IsiSection({ manage, berkasId, onClose }: { manage: boolean; berkasId: number | null; onClose: () => void }) {
+  const q = useQuery({
+    queryKey: ['arsip-isi', berkasId], enabled: berkasId != null,
+    queryFn: () => api.get<{ berkas: Berkas; isi: Isi[] }>(`/arsip/berkas/${berkasId}`),
+  });
+  const [adding, setAdding] = useState(false);
+  const [del, setDel] = useState<Isi | null>(null);
+  const b = q.data?.berkas;
+  const isi = q.data?.isi || [];
+  return (
+    <Section title={b ? `Daftar isi berkas ${b.nomor}` : 'Daftar isi berkas'} id="isi" intro={b ? `${b.judul} · ${b.tahun}${b.lokasi ? ` · ${b.lokasi}` : ''}` : 'Pilih "Isi" pada salah satu berkas di atas untuk melihat surat di dalamnya.'}
+      action={(
+        <div className="no-print flex flex-wrap gap-2">
+          {manage && <ImportButton label="Impor Isi Berkas" path="/arsip/berkas/impor-isi" title="Impor isi berkas dari Excel" desc="Kolom: Nomor berkas, Tahun, Kategori (Surat masuk atau Surat keluar), No. agenda atau Nomor surat, Keterangan. Berkas harus sudah ada." keys={KEYS} />}
+          <ExportMenu label="Ekspor Isi Berkas" path={b ? `/arsip/berkas/${b.id}` : '/arsip/berkas/isi'} params={{}} />
+          {manage && b && <Button onClick={() => setAdding(true)}><PlusIcon aria-hidden /> Tambah Surat</Button>}
+          {b && <Button variant="outline" onClick={onClose}><XIcon aria-hidden /> Tutup</Button>}
+        </div>
+      )}>
+      <Panel>
+        {berkasId == null ? <div className="p-4"><Empty compact title="Belum ada berkas dipilih" text="Tombol Ekspor di atas mengunduh isi seluruh berkas." /></div> : q.isPending ? <div className="p-4"><Loading rows={2} /></div> : isi.length === 0 ? (
+          <div className="p-4"><Empty compact title="Berkas ini belum berisi surat" text={manage ? 'Tambahkan surat masuk atau keluar dengan tombol Tambah Surat, atau impor dari Excel.' : undefined} /></div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-14 pl-5">No.</TableHead>
+                <TableHead>Kategori surat</TableHead>
+                <TableHead>Nomor surat</TableHead>
+                <TableHead className="hidden md:table-cell">Tanggal</TableHead>
+                <TableHead>Perihal</TableHead>
+                {manage && <TableHead className="text-right"><span className="sr-only">Tindakan</span></TableHead>}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {isi.map((x, i) => (
+                <TableRow key={x.id}>
+                  <TableCell className="pl-5 tabular-nums">{i + 1}</TableCell>
+                  <TableCell><KategoriBadge arah={x.arah} /><span className="block text-sm text-muted-foreground">{x.jenis}</span></TableCell>
+                  <TableCell><Stamp>{x.no_agenda}</Stamp><span className="block text-sm text-muted-foreground [overflow-wrap:anywhere]">{x.nomor || 'Belum bernomor'}</span></TableCell>
+                  <TableCell className="hidden whitespace-nowrap md:table-cell">{fmtDate(x.tanggal)}</TableCell>
+                  <TableCell className="max-w-md"><Link href={hrefOf(x.arah, x.letter_id)} className="line-clamp-2 font-semibold text-foreground no-underline hover:underline">{x.perihal}</Link><span className="block truncate text-muted-foreground">{x.pihak}{x.keterangan ? ` · ${x.keterangan}` : ''}</span></TableCell>
+                  {manage && <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => setDel(x)} aria-label={`Keluarkan ${x.no_agenda} dari berkas`}>Keluarkan</Button></TableCell>}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Panel>
+      {adding && b && <AddIsiDialog berkas={b} onClose={() => setAdding(false)} />}
+      {del && b && (
+        <DeleteDialog open onOpenChange={(o) => !o && setDel(null)} title="Keluarkan surat dari berkas?" path={`/arsip/berkas/${b.id}/isi/${del.id}`} keys={KEYS} confirmLabel="Keluarkan" success="Surat dikeluarkan dari berkas."
+          description={`${del.no_agenda}: ${del.perihal}. Suratnya sendiri tidak dihapus, hanya dikeluarkan dari berkas ini.`} />
+      )}
+    </Section>
+  );
+}
+
+function AddIsiDialog({ berkas, onClose }: { berkas: Berkas; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const [chosen, setChosen] = useState<Record<string, { arah: 'masuk' | 'keluar'; id: number }>>({});
+  const [err, setErr] = useState('');
+  const found = useQuery({
+    queryKey: ['arsip-cari-surat', berkas.id, text], enabled: text.trim().length >= 2,
+    queryFn: () => api.get<{ arah: 'masuk' | 'keluar'; id: number; no_agenda: string; nomor: string | null; perihal: string; tanggal: string; jenis: string; sudah: boolean }[]>(`/arsip/berkas/${berkas.id}/isi${qs({ q: text.trim() })}`),
+  });
+  const save = useAction(() => api.post<{ ditambah: number }>(`/arsip/berkas/${berkas.id}/isi`, { items: Object.values(chosen) }), { success: (r) => `${r.ditambah} surat dimasukkan ke berkas.`, keys: KEYS, onDone: onClose });
+  const n = Object.keys(chosen).length;
+  return (
+    <ActionDialog open onOpenChange={(o) => !o && onClose()} title={`Tambah surat ke berkas ${berkas.nomor}`} error={err || save.error?.message} confirmLabel={n ? `Masukkan ${n} Surat` : 'Masukkan Surat'} pending={save.isPending}
+      description="Cari surat masuk atau keluar menurut nomor agenda, nomor surat, perihal, atau pengirim."
+      onConfirm={() => { if (!n) return setErr('Pilih minimal satu surat.'); setErr(''); save.mutate(); }}>
+      <SearchForm value={text} onSearch={setText} label="Cari surat" placeholder="Minimal 2 huruf" />
+      {text.trim().length < 2 ? <p className="text-sm text-muted-foreground">Ketik kata kunci untuk mencari.</p> : found.isPending ? <Loading rows={2} /> : (found.data || []).length === 0 ? <p className="text-sm text-muted-foreground">Tidak ada surat yang cocok.</p> : (
+        <ul className="flex max-h-72 flex-col divide-y divide-line overflow-auto rounded-xl border border-border">
+          {(found.data || []).map((s) => {
+            const k = `${s.arah}:${s.id}`;
+            return (
+              <li key={k}>
+                <label className="flex min-h-11 cursor-pointer items-start gap-3 px-3 py-2 text-sm hover:bg-muted">
+                  <Checkbox disabled={s.sudah} checked={s.sudah || Boolean(chosen[k])} onCheckedChange={() => setChosen((c) => { const x = { ...c }; if (x[k]) delete x[k]; else x[k] = { arah: s.arah, id: s.id }; return x; })} />
+                  <span className="flex min-w-0 flex-col"><span className="flex flex-wrap items-center gap-2"><KategoriBadge arah={s.arah} /><span className="font-semibold">{s.no_agenda}</span>{s.sudah && <span className="text-muted-foreground">sudah di berkas</span>}</span><span className="[overflow-wrap:anywhere]">{s.perihal}</span><span className="text-muted-foreground">{s.nomor || 'Belum bernomor'} · {fmtDate(s.tanggal)} · {s.jenis}</span></span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </ActionDialog>
+  );
+}
+
+/* ---------- 3. Tabel surat ---------- */
+
+const EMPTY_F = { tahun: '', bulan: '', dari: '', sampai: '', kategori: '', jenis: '', klasifikasi: '', sifat: '', instansi: '' };
+const FILTER_LABEL: Record<keyof typeof EMPTY_F, string> = { tahun: 'Tahun', bulan: 'Bulan', dari: 'Dari', sampai: 'Sampai', kategori: 'Kategori', jenis: 'Jenis', klasifikasi: 'Klasifikasi', sifat: 'Sifat', instansi: 'Instansi' };
+
+function SuratSection() {
+  const ls = useListState<'semua'>('semua', { sort: 'dibuat', dir: 'desc' });
+  const { q, page, size, sort, dir, filters, set } = ls;
   const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
   const sifatList = useRefValues('sifat', SIFAT);
   const [f, setF] = useState({ ...EMPTY_F, ...filters });
-  const years = (tree.data || []).map((y) => y.tahun);
+  const years = Array.from({ length: 8 }, (_, i) => new Date().getFullYear() - i);
   const active = (Object.keys(EMPTY_F) as (keyof typeof EMPTY_F)[]).filter((k) => filters[k]);
-  const searching = Boolean(q || view !== 'semua' || active.length);
   const params = {
-    arah: view === 'semua' ? '' : view, q, page, pageSize: size, sort, dir,
-    tahun: filters.tahun, bulan: filters.bulan, from: filters.dari, to: filters.sampai,
+    arah: filters.kategori, q, page, pageSize: size, sort, dir, tahun: filters.tahun, bulan: filters.bulan, from: filters.dari, to: filters.sampai,
     jenis: filters.jenis, klasifikasi: filters.klasifikasi, sifat: filters.sifat, instansi: filters.instansi,
   };
+  const list = useQuery({ queryKey: ['arsip-cari', params], queryFn: () => api.get<Pg<Hit>>(`/arsip/cari${qs(params)}`), placeholderData: (p) => p });
   const put = (k: keyof typeof EMPTY_F) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
   return (
-    <Page wide>
-      <PageHeader title="Arsip Surat" intro="Saring arsip menurut tahun, bulan, jenis surat, klasifikasi, sifat, atau instansi. Tanpa filter, surat tersusun menurut tahun dan bulan." />
+    <Section title="Tabel surat" id="surat" intro="Seluruh surat masuk dan keluar dalam satu tabel. Timestamp adalah waktu surat dicatat di aplikasi."
+      action={<div className="no-print"><ExportMenu label="Ekspor Tabel Surat" path="/arsip/cari" params={params} /></div>}>
       <Panel>
         <div className="flex flex-col gap-3 border-b border-line p-4 xl:flex-row xl:items-center xl:justify-between">
-          <FilterButtons label="Arah surat" value={view} onChange={(v) => set({ tampil: v })}
-            options={[{ value: 'semua', label: 'Semua surat' }, { value: 'masuk', label: 'Surat masuk' }, { value: 'keluar', label: 'Surat keluar' }]} />
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchForm value={q} onSearch={(v) => set({ q: v })} label="Cari di arsip" placeholder="Nomor, perihal, atau pihak" className="w-full sm:w-80" />
-            <FilterPanel count={active.length} onReset={() => { setF(EMPTY_F); set({ ...EMPTY_F }); }} onApply={() => set({ ...f })}>
-              <Field label="Tahun">{(p) => <NativeSelect {...p} value={f.tahun} onChange={put('tahun')}><option value="">Semua tahun</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</NativeSelect>}</Field>
-              <Field label="Bulan">{(p) => <NativeSelect {...p} value={f.bulan} onChange={put('bulan')}><option value="">Semua bulan</option>{BULAN.map((b, i) => <option key={b} value={i + 1}>{b}</option>)}</NativeSelect>}</Field>
-              <Field label="Dari tanggal">{(p) => <Input {...p} type="date" value={f.dari} onChange={put('dari')} />}</Field>
-              <Field label="Sampai tanggal">{(p) => <Input {...p} type="date" value={f.sampai} onChange={put('sampai')} />}</Field>
-              <Field label="Jenis surat">{(p) => <NativeSelect {...p} value={f.jenis} onChange={put('jenis')}><option value="">Semua jenis</option>{jenisList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
-              <Field label="Sifat">{(p) => <NativeSelect {...p} value={f.sifat} onChange={put('sifat')}><option value="">Semua sifat</option>{sifatList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
-              <KlasifikasiField className="sm:col-span-2" value={f.klasifikasi} onChange={(v) => setF((s) => ({ ...s, klasifikasi: v }))} hint="Kosongkan untuk semua klasifikasi." />
-              <Field className="sm:col-span-2" label="Instansi atau unit kerja" hint="Pengirim (surat masuk) atau tujuan (surat keluar).">{(p) => <Input {...p} value={f.instansi} onChange={put('instansi')} />}</Field>
-            </FilterPanel>
-          </div>
+          <SearchForm value={q} onSearch={(v) => set({ q: v })} label="Cari di arsip" placeholder="Nomor, perihal, atau pihak" className="w-full sm:w-80" />
+          <FilterPanel count={active.length} onReset={() => { setF(EMPTY_F); set({ ...EMPTY_F }); }} onApply={() => set({ ...f })}>
+            <Field label="Kategori surat">{(p) => <NativeSelect {...p} value={f.kategori} onChange={put('kategori')}><option value="">Surat masuk dan keluar</option><option value="masuk">Surat masuk</option><option value="keluar">Surat keluar</option></NativeSelect>}</Field>
+            <Field label="Jenis surat">{(p) => <NativeSelect {...p} value={f.jenis} onChange={put('jenis')}><option value="">Semua jenis</option>{jenisList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+            <Field label="Tahun">{(p) => <NativeSelect {...p} value={f.tahun} onChange={put('tahun')}><option value="">Semua tahun</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</NativeSelect>}</Field>
+            <Field label="Bulan">{(p) => <NativeSelect {...p} value={f.bulan} onChange={put('bulan')}><option value="">Semua bulan</option>{BULAN.map((b, i) => <option key={b} value={i + 1}>{b}</option>)}</NativeSelect>}</Field>
+            <Field label="Dari tanggal">{(p) => <Input {...p} type="date" value={f.dari} onChange={put('dari')} />}</Field>
+            <Field label="Sampai tanggal">{(p) => <Input {...p} type="date" value={f.sampai} onChange={put('sampai')} />}</Field>
+            <Field label="Sifat">{(p) => <NativeSelect {...p} value={f.sifat} onChange={put('sifat')}><option value="">Semua sifat</option>{sifatList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+            <KlasifikasiField value={f.klasifikasi} onChange={(v) => setF((s) => ({ ...s, klasifikasi: v }))} hint="Kosongkan untuk semua klasifikasi." />
+            <Field className="sm:col-span-2" label="Instansi atau unit kerja" hint="Pengirim (surat masuk) atau tujuan (surat keluar).">{(p) => <Input {...p} value={f.instansi} onChange={put('instansi')} />}</Field>
+          </FilterPanel>
         </div>
         {active.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
             {active.map((k) => (
               <Button key={k} size="sm" variant="outline" className="h-8 rounded-full" onClick={() => { setF((s) => ({ ...s, [k]: '' })); set({ [k]: '' }); }} aria-label={`Hapus filter ${FILTER_LABEL[k]}`}>
-                {FILTER_LABEL[k]}: {k === 'bulan' ? BULAN[Number(filters[k]) - 1] : filters[k]} <XIcon aria-hidden />
+                {FILTER_LABEL[k]}: {k === 'bulan' ? BULAN[Number(filters[k]) - 1] : k === 'kategori' ? KATEGORI[filters[k] as 'masuk' | 'keluar'] : filters[k]} <XIcon aria-hidden />
               </Button>
             ))}
-            <Button size="sm" variant="ghost" className="h-8" onClick={() => { setF(EMPTY_F); set({ ...EMPTY_F, q: '', tampil: 'semua' }); }}>Hapus semua</Button>
+            <Button size="sm" variant="ghost" className="h-8" onClick={() => { setF(EMPTY_F); set({ ...EMPTY_F, q: '' }); }}>Hapus semua</Button>
           </div>
         )}
-        {searching ? <Results ls={ls} params={params} /> : (
-          <div className="p-4 text-sm text-muted-foreground">Pilih arah surat, ketik kata kunci, atau pakai Filter untuk menyaring. Di bawah ini arsip menurut tahun dan bulan.</div>
-        )}
-      </Panel>
-      {!searching && (
-        <Async q={tree} empty={<Empty title="Arsip masih kosong" text="Surat yang dicatat akan tersusun otomatis di sini." />}>
-          {(ys) => ys.map((y) => (
-            <Section key={y.tahun} title={`Tahun ${y.tahun}`}>
-              <div className="grid gap-5 md:grid-cols-2">
-                {([['masuk', 'Surat masuk', y.masuk], ['keluar', 'Surat keluar', y.keluar]] as const).map(([jenis, label, months]) => (
-                  <Card key={jenis}><CardContent className="flex flex-col gap-2">
-                    <h3 className="text-lg font-bold">{label}</h3>
-                    {months.every((m) => m.jumlah === 0) ? <p className="text-muted-foreground">Tidak ada surat.</p> : (
-                      <ul>{months.filter((m) => m.jumlah > 0).map((m) => <Month key={m.bulan} tahun={y.tahun} jenis={jenis} {...m} />)}</ul>
-                    )}
-                  </CardContent></Card>
-                ))}
+        <Async q={list} isEmpty={(d) => d.items.length === 0} empty={<div className="p-4"><Empty title="Tidak ada surat yang cocok" text="Ubah atau hapus sebagian filter." /></div>}>
+          {(d) => (
+            <>
+              <div className="hidden md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <SortHead col="dibuat" ls={ls}>Timestamp</SortHead>
+                      <SortHead col="nomor" ls={ls}>Nomor surat</SortHead>
+                      <SortHead col="jenis" ls={ls}>Jenis surat</SortHead>
+                      <SortHead col="tanggal" ls={ls}>Tanggal surat</SortHead>
+                      <SortHead col="perihal" ls={ls}>Perihal</SortHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {d.items.map((r) => (
+                      <TableRow key={`${r.arah}-${r.id}`}>
+                        <TableCell className="whitespace-nowrap text-muted-foreground">{fmtDateTime(r.dibuat)}</TableCell>
+                        <TableCell><span className="flex flex-wrap items-center gap-2"><KategoriBadge arah={r.arah} /><Stamp>{r.no_agenda}</Stamp></span><span className="block text-sm [overflow-wrap:anywhere]">{r.nomor || <span className="text-muted-foreground">Belum bernomor</span>}</span></TableCell>
+                        <TableCell>{r.jenis}{r.kode_klasifikasi && <span className="block font-mono text-sm text-muted-foreground">{r.kode_klasifikasi}</span>}</TableCell>
+                        <TableCell className="whitespace-nowrap">{fmtDate(r.tanggal)}</TableCell>
+                        <TableCell className="max-w-md"><Link href={hrefOf(r.arah, r.id)} className="line-clamp-2 font-semibold text-foreground no-underline hover:underline">{r.perihal}</Link><span className="block truncate text-muted-foreground">{r.arah === 'masuk' ? 'Dari' : 'Kepada'} {r.pihak}</span></TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
-            </Section>
-          ))}
+              <ul className="flex flex-col divide-y divide-line md:hidden">
+                {d.items.map((r) => (
+                  <li key={`${r.arah}-${r.id}`} className="flex min-w-0 flex-col gap-1 p-4">
+                    <span className="flex flex-wrap items-center gap-2 text-sm"><KategoriBadge arah={r.arah} />{fmtDate(r.tanggal)} · {r.jenis}</span>
+                    <Link href={hrefOf(r.arah, r.id)} className="font-semibold [overflow-wrap:anywhere]">{r.perihal}</Link>
+                    <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{r.nomor || r.no_agenda} · {r.pihak}</span>
+                    <span className="text-xs text-muted-foreground">Dicatat {fmtDateTime(r.dibuat)}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="border-t border-line p-4"><PagerFull page={d.page} pageSize={d.pageSize} total={d.total} onPage={(p) => set({ halaman: p })} onSize={(n) => set({ baris: n })} /></div>
+            </>
+          )}
         </Async>
-      )}
-    </Page>
+      </Panel>
+    </Section>
   );
 }

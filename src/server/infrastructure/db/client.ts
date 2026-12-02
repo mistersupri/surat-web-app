@@ -41,3 +41,20 @@ export async function transaction<T>(pool: pg.Pool, fn: (db: Db) => Promise<T>):
     client.release();
   }
 }
+
+/**
+ * DELETE yang aman terhadap foreign key: bila data masih dirujuk tabel lain, hasilnya 'dipakai' (bukan galat) dan
+ * transaksi tetap hidup. Harus dipanggil di dalam transaksi.
+ */
+export async function tryDelete(db: Db, text: string, params: unknown[]): Promise<'ok' | 'dipakai' | 'tidak_ada'> {
+  await db.q('SAVEPOINT hapus');
+  try {
+    const r = await db.q(text, params);
+    await db.q('RELEASE SAVEPOINT hapus');
+    return r.rowCount ? 'ok' : 'tidak_ada';
+  } catch (e) {
+    await db.q('ROLLBACK TO SAVEPOINT hapus');
+    if ((e as { code?: string }).code === '23503') return 'dipakai';
+    throw e;
+  }
+}

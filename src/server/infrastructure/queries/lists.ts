@@ -34,7 +34,8 @@ function inWhere(actor: Actor, f: LetterInFilter) {
   if (f.unit) w.add(`EXISTS (SELECT 1 FROM dispositions d LEFT JOIN users du ON du.id=d.to_user_id WHERE d.letter_in_id=li.id AND d.status<>'DIKEMBALIKAN' AND COALESCE(du.unit_id,d.to_unit_id)=?)`, f.unit);
   if (f.pic) w.add(`(EXISTS (SELECT 1 FROM tasks t WHERE t.letter_in_id=li.id AND t.pic_user_id=?) OR EXISTS (SELECT 1 FROM dispositions d WHERE d.letter_in_id=li.id AND d.to_user_id=? AND d.status<>'DIKEMBALIKAN'))`, f.pic);
   if (f.q) w.add('(li.no_agenda ILIKE ? OR li.no_surat ILIKE ? OR li.perihal ILIKE ? OR li.asal ILIKE ? OR li.instansi ILIKE ? OR li.unit_kerja ILIKE ?)', like(f.q));
-  if (f.antrian === 'belum_diteruskan') w.raw(`li.status = 'DITERIMA'`);
+  if (f.antrian === 'belum_diteruskan') w.raw(`li.status IN ('DITERIMA','PERLU_REVISI')`);
+  if (f.antrian === 'tinjau') w.raw(`li.status = 'MENUNGGU_TINJAUAN'`);
   if (f.antrian === 'terlambat') w.raw(`${OPEN_IN} AND ${DL} < current_date`);
   if (f.antrian === 'mendekati') w.raw(`${OPEN_IN} AND ${DL} BETWEEN current_date AND current_date + 2`);
   return w;
@@ -149,7 +150,9 @@ function outWhere(actor: Actor, f: LetterOutFilter) {
   if (f.from) w.add('lo.tgl_surat >= ?', f.from);
   if (f.to) w.add('lo.tgl_surat <= ?', f.to);
   // Belum lengkap: belum bernomor atau belum ada pindaian surat bertanda tangan.
-  if (f.antrian === 'belum_lengkap') w.raw(`(lo.nomor_surat IS NULL OR NOT EXISTS (SELECT 1 FROM attachments a WHERE a.letter_out_id=lo.id AND a.kategori='TTD'))`);
+  if (f.antrian === 'belum_lengkap') w.raw(`(lo.status IN ('MENUNGGU_TTD','SELESAI') AND (lo.nomor_surat IS NULL OR NOT EXISTS (SELECT 1 FROM attachments a WHERE a.letter_out_id=lo.id AND a.kategori='TTD')))`);
+  if (f.antrian === 'proses') w.raw(`lo.status IN ('DICATAT','REVISI_PENAKLIK','PEMERIKSAAN_PEJABAT','REVISI_PEJABAT','MENUNGGU_TTD')`);
+  if (f.antrian === 'revisi') w.raw(`lo.status IN ('REVISI_PENAKLIK','REVISI_PEJABAT')`);
   if (f.q) w.add('(lo.no_agenda ILIKE ? OR lo.nomor_surat ILIKE ? OR lo.perihal ILIKE ? OR lo.tujuan ILIKE ? OR lo.instansi ILIKE ? OR lo.unit_kerja ILIKE ?)', like(f.q));
   return w;
 }

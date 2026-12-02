@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { DeleteDialog } from '@/components/app/delete-dialog';
 import { ActionDialog } from '@/components/app/action-dialog';
 import { BulkBar, SelectAll, SelectRow, useBulkAction, useSelection } from '@/components/app/bulk';
 import { ExportMenu, ImportButton } from '@/components/app/data-table';
@@ -32,6 +33,7 @@ export function ReferencePage() {
   const bulk = useBulkAction(KEYS, (id) => rows.find((r) => r.id === id)?.nilai || `Data ${id}`);
   const [edit, setEdit] = useState<RefItem | 'baru' | null>(null);
   const [confirm, setConfirm] = useState<boolean | null>(null);
+  const [del, setDel] = useState<RefItem | 'banyak' | null>(null);
   return (
     <Page wide>
       <PageHeader title="Data referensi" intro="Pilihan yang muncul di formulir. Ubah di sini tanpa mengubah aplikasi.">
@@ -65,7 +67,10 @@ export function ReferencePage() {
                       <TableCell className="hidden text-muted-foreground md:table-cell">{x.keterangan || '-'}</TableCell>
                       <TableCell className="hidden tabular-nums sm:table-cell">{x.urutan}</TableCell>
                       <TableCell>{x.aktif ? <Badge tone="ok">Aktif</Badge> : <Badge tone="late">Nonaktif</Badge>}{locked && <span className="ml-2 text-xs text-muted-foreground">Dipakai sistem</span>}</TableCell>
-                      <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => setEdit(x)} aria-label={`Ubah ${x.nilai}`}>Ubah</Button></TableCell>
+                      <TableCell className="text-right"><span className="inline-flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => setEdit(x)} aria-label={`Ubah ${x.nilai}`}>Ubah</Button>
+                        {!locked && <Button size="sm" variant="destructive" onClick={() => setDel(x)} aria-label={`Hapus ${x.nilai}`}>Hapus</Button>}
+                      </span></TableCell>
                     </TableRow>
                   );
                 })}
@@ -77,8 +82,18 @@ export function ReferencePage() {
       <BulkBar sel={sel}>
         <Button size="sm" variant="outline" onClick={() => setConfirm(true)}>Aktifkan</Button>
         <Button size="sm" variant="outline" onClick={() => setConfirm(false)}>Nonaktifkan</Button>
+        <Button size="sm" variant="destructive" onClick={() => setDel('banyak')}>Hapus</Button>
       </BulkBar>
       {bulk.dialog}
+      {del && del !== 'banyak' && (
+        <DeleteDialog open onOpenChange={(o) => !o && setDel(null)} title={`Hapus isian ${del.nilai}?`} path={`/referensi/${del.id}`} keys={KEYS} success="Isian sudah dihapus."
+          description="Hanya dapat dihapus bila belum dipakai. Yang sudah dipakai cukup ditandai tidak dipakai agar data lama tetap utuh." />
+      )}
+      {del === 'banyak' && (
+        <ActionDialog open onOpenChange={(o) => !o && setDel(null)} danger title={`Hapus ${sel.count} isian?`} confirmLabel="Hapus" pending={bulk.pending}
+          description="Hanya yang belum dipakai yang terhapus. Sisanya dilaporkan beserta alasannya."
+          onConfirm={async () => { if (await bulk.run('/referensi/bulk/hapus', {}, 'dihapus', sel)) setDel(null); }} />
+      )}
       {confirm !== null && (
         <ActionDialog open onOpenChange={(o) => !o && setConfirm(null)} title={`${confirm ? 'Aktifkan' : 'Nonaktifkan'} ${sel.count} isian?`} confirmLabel={confirm ? 'Aktifkan' : 'Nonaktifkan'} pending={bulk.pending}
           description={confirm ? 'Isian kembali muncul di formulir.' : 'Isian tidak muncul lagi di formulir. Data lama yang sudah memakainya tidak berubah.'}

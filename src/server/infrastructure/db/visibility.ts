@@ -10,28 +10,31 @@ export interface Fragment { sql: string; params: unknown[] }
 
 export function visibleLettersIn(user: Viewer, alias = 'li', offset = 0): Fragment {
   const a = alias;
-  if (SEES_ALL_IN.includes(user.role)) return { sql: 'TRUE', params: [] };
-  if (user.role === 'viewer') return { sql: `${a}.sifat <> 'Rahasia'`, params: [] };
+  // Surat di tempat sampah (deleted_at terisi) tidak pernah tampil di daftar, pencarian, arsip, atau laporan.
+  const live = `${a}.deleted_at IS NULL`;
+  if (SEES_ALL_IN.includes(user.role)) return { sql: live, params: [] };
+  if (user.role === 'viewer') return { sql: `${live} AND ${a}.sifat <> 'Rahasia'`, params: [] };
   const uid = `$${offset + 1}`;
   const unit = `$${offset + 2}`;
   const unitClause = user.role === 'pejabat' ? `OR d.to_unit_id = ${unit}` : '';
   return {
-    sql: `(${a}.created_by = ${uid}
+    sql: `(${live} AND (${a}.created_by = ${uid}
       OR EXISTS (SELECT 1 FROM dispositions d WHERE d.letter_in_id=${a}.id AND (d.to_user_id=${uid} OR d.from_user_id=${uid} ${unitClause}))
       OR EXISTS (SELECT 1 FROM tasks t WHERE t.letter_in_id=${a}.id AND (t.pic_user_id=${uid} OR t.assigner_id=${uid}))
-      OR EXISTS (SELECT 1 FROM letters_out lo WHERE lo.letter_in_id=${a}.id AND lo.created_by=${uid}))`,
+      OR EXISTS (SELECT 1 FROM letters_out lo WHERE lo.letter_in_id=${a}.id AND lo.deleted_at IS NULL AND lo.created_by=${uid})))`,
     params: user.role === 'pejabat' ? [user.id, user.unit_id ?? 0] : [user.id],
   };
 }
 
 export function visibleLettersOut(user: Viewer, alias = 'lo', offset = 0): Fragment {
   const a = alias;
-  if (SEES_ALL_OUT.includes(user.role)) return { sql: 'TRUE', params: [] };
-  if (user.role === 'viewer') return { sql: `${a}.status = 'DIKIRIM'`, params: [] };
+  const live = `${a}.deleted_at IS NULL`;
+  if (SEES_ALL_OUT.includes(user.role)) return { sql: live, params: [] };
+  if (user.role === 'viewer') return { sql: `${live} AND ${a}.status IN ('SELESAI','DIKIRIM')`, params: [] };
   const uid = `$${offset + 1}`;
   const unit = `$${offset + 2}`;
   const unitClause = user.role === 'pejabat' ? `OR EXISTS (SELECT 1 FROM users cu WHERE cu.id=${a}.created_by AND cu.unit_id=${unit})` : '';
-  return { sql: `(${a}.created_by=${uid} ${unitClause})`, params: user.role === 'pejabat' ? [user.id, user.unit_id ?? 0] : [user.id] };
+  return { sql: `(${live} AND (${a}.created_by=${uid} ${unitClause}))`, params: user.role === 'pejabat' ? [user.id, user.unit_id ?? 0] : [user.id] };
 }
 
 /** Pembangun WHERE. `add`: semua `?` memakai satu nilai yang sama. `addEach`: tiap `?` nilainya sendiri. */

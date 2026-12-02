@@ -35,10 +35,37 @@ export const form = (obj, files = {}) => {
   return f;
 };
 
+/**
+ * Surat masuk sampai siap didisposisikan: diajukan TU, ditinjau penaklik (sekali revisi, lalu disetujui), dan surat
+ * disposisi diunggah. Dipakai skenario demo dan uji. `withRevision`: lewati siklus revisi bila false.
+ */
+export async function readyForDisposition(s, id, { withRevision = false } = {}) {
+  await s.tu.post(`/api/letters-in/${id}/teruskan`);
+  if (withRevision) {
+    await s.penaklik.post(`/api/letters-in/${id}/tinjau`, { aksi: 'revisi', catatan: 'Nomor surat dan tanggal belum sesuai berkas.' });
+    const d = await s.tu.get(`/api/letters-in/${id}`);
+    await s.tu.call('PUT', `/api/letters-in/${id}`, form({ ...d.letter, ajukan: 'true' }, { berkas: 'surat-revisi.pdf' }));
+  }
+  await s.penaklik.post(`/api/letters-in/${id}/tinjau`, { aksi: 'setuju' });
+  await s.tu.call('POST', `/api/letters-in/${id}/lampiran`, form({ kategori: 'DISPOSISI' }, { files: 'surat-disposisi.pdf' }));
+}
+
+/** Surat keluar dari seksi sampai selesai ditandatangani: penaklik, paraf pejabat, lalu sekretaris pimpinan. */
+export async function signOffLetterOut(s, id, { withRevision = false } = {}) {
+  if (withRevision) {
+    await s.penaklik.post(`/api/letters-out/${id}/periksa`, { aksi: 'revisi', catatan: 'Kalimat pembuka perlu diperbaiki.' });
+    const d = await s.budi.get(`/api/letters-out/${id}`);
+    await s.budi.call('PUT', `/api/letters-out/${id}`, form({ ...d.letter, nomor_mode: 'tetap', ajukan: 'true' }, { files: 'draf-revisi.pdf' }));
+  }
+  await s.penaklik.post(`/api/letters-out/${id}/periksa`, { aksi: 'setuju' });
+  await s['kasi.data'].call('POST', `/api/letters-out/${id}/paraf`, form({ aksi: 'setuju' }, { files: 'surat-paraf.pdf' }));
+  await s.sekretaris.call('POST', `/api/letters-out/${id}/selesaikan`, form({}, { files: 'surat-ttd.pdf' }));
+}
+
 const iso = (offset = 0) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
 
 export async function runDemo(base, log = console.log) {
-  const s = Object.fromEntries(await Promise.all(['tu', 'pimpinan', 'kasi.data', 'andi', 'budi'].map((n) => new Session(base, n).login().then((x) => [n, x]))));
+  const s = Object.fromEntries(await Promise.all(['tu', 'penaklik', 'pimpinan', 'sekretaris', 'kasi.data', 'andi', 'budi'].map((n) => new Session(base, n).login().then((x) => [n, x]))));
   const users = await s.tu.get('/api/users/options');
   const byNama = (n) => users.find((u) => u.nama === n).id;
   const units = await s.tu.get('/api/units');
@@ -49,7 +76,7 @@ export async function runDemo(base, log = console.log) {
     alamat: 'Jl. Contoh No. 1', perihal: '[CONTOH] Permohonan data peserta didik', sifat: 'Penting', prioritas: 'Tinggi', lampiran: '1 berkas',
   }, { files: 'surat-sekolah-a.pdf' }));
   log(`Surat masuk ${created.no_agenda}`);
-  await s.tu.post(`/api/letters-in/${created.id}/teruskan`);
+  await readyForDisposition(s, created.id, { withRevision: true });
   await s.pimpinan.post(`/api/letters-in/${created.id}/disposisi`, {
     to_unit_ids: [unitData], tindakan: ['Untuk ditindaklanjuti', 'Untuk disiapkan jawaban'],
     instruksi: 'Mohon ditindaklanjuti dan disiapkan jawaban.', deadline: iso(4), prioritas: 'Tinggi',
@@ -60,11 +87,12 @@ export async function runDemo(base, log = console.log) {
   const t2 = await s['kasi.data'].post(`/api/letters-in/${created.id}/tugas`, { judul: 'Menyusun draft surat balasan', pic_user_id: byNama('Budi'), deadline: iso(3), prioritas: 'Normal', disposition_id: d.dispositions[0].id });
   await s.andi.call('POST', `/api/tasks/${t1.id}/update`, form({ progress: 70, catatan: 'Data kelas 1 sampai 5 selesai direkap. Menunggu data kelas 6.' }, { files: 'rekap-data.pdf' }));
   await s.andi.call('POST', `/api/tasks/${t1.id}/update`, form({ status: 'SELESAI', catatan: 'Semua data lengkap.' }));
-  // Surat balasan disusun di luar daftar (Word atau halaman Buat Surat), ditandatangani, lalu dicatat dan dikirim.
+  // Surat balasan disusun seksi, diunggah, diperiksa penaklik dan pejabat, ditandatangani kepala instansi, lalu dikirim.
   const out = await s.budi.call('POST', '/api/letters-out', form({
     letter_in_id: created.id, nomor_mode: 'otomatis', perihal: '[CONTOH] Penyampaian data peserta didik', tujuan: 'Kepala Sekolah A',
     tgl_surat: iso(0), jenis: 'Surat Dinas', sifat: 'Biasa', lampiran: '1 berkas', penandatangan_id: byNama('Kepala Kantor'),
-  }, { files: 'surat-ttd.pdf' }));
+  }, { files: 'draf-surat.pdf' }));
+  await signOffLetterOut(s, out.id, { withRevision: true });
   await s.tu.post(`/api/letters-out/${out.id}/kirim`, { metode: 'Email' });
   await s.andi.post(`/api/letters-in/${created.id}/komentar`, { teks: '@kasi.data data sudah dikirim ke pimpinan.' }).catch(() => {});
   await s['kasi.data'].post(`/api/tasks/${t2.id}/update`, { status: 'SELESAI', catatan: 'Draft sudah dibuat dan dikirim.' }).catch(async () => {
@@ -79,7 +107,7 @@ export async function runDemo(base, log = console.log) {
     no_surat: '005/77/DISDIK/X/2026', tgl_surat: iso(-1), tgl_diterima: iso(0), asal: 'Sekretaris Dinas', instansi: 'Dinas',
     perihal: '[CONTOH] Undangan rapat koordinasi', sifat: 'Segera', prioritas: 'Mendesak',
   }, { files: 'undangan.pdf' }));
-  await s.tu.post(`/api/letters-in/${second.id}/teruskan`);
+  await readyForDisposition(s, second.id);
   log(`Surat masuk ${second.no_agenda} menunggu disposisi`);
   return { letterId: created.id, outId: out.id, task1: t1.id, secondId: second.id, sessions: s, unitData, users };
 }

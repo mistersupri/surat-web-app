@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Textarea } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { DeleteDialog } from '@/components/app/delete-dialog';
 import { ActionDialog } from '@/components/app/action-dialog';
 import { BulkBar, SelectAll, SelectRow, useBulkAction, useSelection } from '@/components/app/bulk';
 import { ExportMenu, ImportButton, PagerFull, SortHead } from '@/components/app/data-table';
@@ -37,6 +38,7 @@ export function KlasifikasiPage() {
   const bulk = useBulkAction(KEYS, (id) => rows.find((r) => r.id === id)?.kode || `Kode ${id}`);
   const [edit, setEdit] = useState<Klasifikasi | 'baru' | null>(null);
   const [confirm, setConfirm] = useState<boolean | null>(null);
+  const [del, setDel] = useState<Klasifikasi | 'banyak' | null>(null);
   return (
     <Page wide>
       <PageHeader title="Klasifikasi Arsip" intro="Kode klasifikasi sesuai Keputusan Gubernur. Dipakai pada nomor surat (mis. 0779/PK.00.00) dan untuk menyaring arsip.">
@@ -72,7 +74,10 @@ export function KlasifikasiPage() {
                         {x.keterangan && <span className="block text-muted-foreground">{x.keterangan}</span>}
                       </TableCell>
                       <TableCell className="hidden tabular-nums sm:table-cell">{x.jumlah_surat}</TableCell>
-                      <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => setEdit(x)} aria-label={`Ubah ${x.kode}`}>Ubah</Button></TableCell>
+                      <TableCell className="text-right"><span className="inline-flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => setEdit(x)} aria-label={`Ubah ${x.kode}`}>Ubah</Button>
+                        <Button size="sm" variant="destructive" onClick={() => setDel(x)} aria-label={`Hapus ${x.kode}`}>Hapus</Button>
+                      </span></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -85,8 +90,18 @@ export function KlasifikasiPage() {
       <BulkBar sel={sel}>
         <Button size="sm" variant="outline" onClick={() => setConfirm(true)}>Aktifkan</Button>
         <Button size="sm" variant="outline" onClick={() => setConfirm(false)}>Tandai tidak dipakai</Button>
+        <Button size="sm" variant="destructive" onClick={() => setDel('banyak')}>Hapus</Button>
       </BulkBar>
       {bulk.dialog}
+      {del && del !== 'banyak' && (
+        <DeleteDialog open onOpenChange={(o) => !o && setDel(null)} title={`Hapus kode klasifikasi ${del.kode}?`} path={`/klasifikasi/${del.id}`} keys={KEYS} success="Kode klasifikasi sudah dihapus."
+          description="Hanya dapat dihapus bila belum dipakai. Yang sudah dipakai cukup ditandai tidak dipakai agar data lama tetap utuh." />
+      )}
+      {del === 'banyak' && (
+        <ActionDialog open onOpenChange={(o) => !o && setDel(null)} danger title={`Hapus ${sel.count} kode klasifikasi?`} confirmLabel="Hapus" pending={bulk.pending}
+          description="Hanya yang belum dipakai yang terhapus. Sisanya dilaporkan beserta alasannya."
+          onConfirm={async () => { if (await bulk.run('/klasifikasi/bulk/hapus', {}, 'dihapus', sel)) setDel(null); }} />
+      )}
       {confirm !== null && (
         <ActionDialog open onOpenChange={(o) => !o && setConfirm(null)} title={`${confirm ? 'Aktifkan' : 'Tandai tidak dipakai'} ${sel.count} kode?`} confirmLabel={confirm ? 'Aktifkan' : 'Tandai tidak dipakai'} pending={bulk.pending}
           description={confirm ? 'Kode kembali muncul sebagai pilihan.' : 'Kode tidak muncul lagi sebagai pilihan. Surat lama tidak berubah.'}

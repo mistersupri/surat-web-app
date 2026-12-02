@@ -1,7 +1,7 @@
 import { conflict, forbidden, invalid, notFound } from '@/domain/errors';
 import {
   agendaNumbers, completionChecks, effectiveDeadline, holdsDisposition, indicatorFor, isFinished, KATEGORI_IN, letterInAbilities,
-  PRIORITAS, PRIORITAS_DISPOSISI, STATUS_IN, stagesFor,
+  PRA_DISPOSISI, PRIORITAS, PRIORITAS_DISPOSISI, STATUS_IN, stagesFor,
 } from '@/domain/letter-in';
 import { can, is, type Actor } from '@/domain/roles';
 import { DEFAULT_SLA, slaDue, type SlaConfig } from '@/domain/sla';
@@ -109,11 +109,16 @@ export function importRows(d: Deps, ctx: Ctx, rows: Record<string, string>[]) {
   }, []));
 }
 
-export async function update(d: Deps, ctx: Ctx, id: number, b: Body) {
+/**
+ * Ubah data surat. Saat penaklik meminta revisi, TU memperbaiki data di sini dan mengunggah berkas revisinya
+ * (`files`), lalu mengajukannya kembali (`ajukan`) agar ditinjau ulang.
+ */
+export async function update(d: Deps, ctx: Ctx, id: number, b: Body, files: IncomingFile[] = []) {
   if (!can.manageIn(ctx.actor)) throw forbidden();
+  for (const f of files) d.files.validate(f);
   await d.uow.run(async (r) => {
     const li = await loadLetterIn(r, ctx.actor, id);
-    if (!['DITERIMA', 'MENUNGGU_DISPOSISI'].includes(li.status)) throw conflict('Data surat tidak dapat diubah setelah didisposisikan');
+    if (!['DITERIMA', 'PERLU_REVISI', 'MENUNGGU_DISPOSISI'].includes(li.status)) throw conflict('Data surat tidak dapat diubah saat sedang ditinjau atau setelah didisposisikan');
     const data = {
       ...letterBody(b, { creating: false }),
       sifat: await refValue(r, 'sifat', b.sifat, 'Sifat surat'),
@@ -121,8 +126,13 @@ export async function update(d: Deps, ctx: Ctx, id: number, b: Body) {
       kode_klasifikasi: await klasifikasiValue(r, b.kode_klasifikasi),
     };
     await r.lettersIn.updateMeta(id, { ...data, sla_due: slaDue(await slaConfig(r), data.prioritas, li.tgl_diterima) });
-    await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: 'ubah', teks: 'Data surat diperbarui' });
-    await auditFor(r, ctx, 'SURAT_MASUK_DIUBAH', 'letter_in', id, data);
+    for (const f of files) {
+      const a = await saveAttachment(d, r, { file: f, kategori: 'SURAT', letterInId: id, userId: ctx.actor.id });
+      await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: 'dokumen', teks: `Berkas surat diunggah: ${a.nama} (versi ${a.versi})`, meta: { attachment_id: a.id, kategori: 'SURAT' } });
+    }
+    await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: 'ubah', teks: li.status === 'PERLU_REVISI' ? `Surat direvisi${files.length ? ` dan ${files.length} berkas revisi diunggah` : ''}` : 'Data surat diperbarui' });
+    await auditFor(r, ctx, 'SURAT_MASUK_DIUBAH', 'letter_in', id, { ...data, berkas: files.length });
+    if (b.ajukan === true || b.ajukan === 'true') await submitInTx(r, ctx, li.id);
   });
 }
 
@@ -146,8 +156,12 @@ export async function detail(d: Deps, ctx: Ctx, id: number) {
   const deadline = effectiveDeadline(li, dispositions.filter((x) => ['BARU', 'DITERIMA'].includes(x.status)).map((x) => x.deadline));
   const holds = dispositions.filter((x) => holdsDisposition(ctx.actor, x));
   const { track_code: _t, qr_token: _q, ...letter } = li;
+  // Catatan penaklik yang terakhir, agar TU langsung melihat apa yang harus diperbaiki.
+  const revisi = li.status === 'PERLU_REVISI'
+    ? ((await r.lettersIn.timeline(id)) as unknown as { tipe: string; teks: string }[]).reverse().find((e) => e.tipe === 'tinjau' && e.teks.startsWith('Penaklik meminta revisi'))?.teks.replace('Penaklik meminta revisi: ', '') ?? null
+    : null;
   return {
-    letter: { ...letter, creator_nama: creator, statusLabel: STATUS_IN[li.status] },
+    letter: { ...letter, creator_nama: creator, statusLabel: STATUS_IN[li.status], catatan_revisi: revisi },
     dispositions, tasks, attachments, confirmations, outs, stages, percent, syarat,
     deadline, sla: indicatorFor(li, deadline), can: letterInAbilities(ctx.actor, li, holds, tasks),
     holds: holds.map((x) => x.id),
@@ -181,24 +195,50 @@ export async function qrLanding(d: Deps, actor: Actor | null, token: string): Pr
   return { tercatat: true };
 }
 
-/* ---------- Teruskan ke pimpinan ---------- */
+/* ---------- Ajukan, tinjau (penaklik), dan revisi ---------- */
 
-async function forwardOne(d: Deps, ctx: Ctx, id: number) {
+/** TU mengajukan surat (baru, atau sesudah direvisi) agar ditinjau penaklik. */
+async function submitInTx(r: Repos, ctx: Ctx, id: number) {
+  const li = await loadLetterIn(r, ctx.actor, id);
+  if (!['DITERIMA', 'PERLU_REVISI'].includes(li.status)) throw conflict('Surat sudah diajukan untuk ditinjau');
+  const ulang = li.status === 'PERLU_REVISI';
+  await r.lettersIn.setStatus(id, 'MENUNGGU_TINJAUAN');
+  await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: 'diajukan', teks: ulang ? 'Revisi surat diajukan kembali kepada penaklik' : 'Surat diajukan kepada penaklik untuk ditinjau' });
+  await r.journal.notify(await r.users.activeIdsByRole(['penaklik']), { tipe: 'tinjauan', judul: ulang ? 'Revisi surat menunggu tinjauan Anda' : 'Surat menunggu tinjauan Anda', isi: `${li.no_agenda}: ${li.perihal}`, link: `/surat-masuk/${id}` }, ctx.actor.id);
+  await auditFor(r, ctx, 'SURAT_DIAJUKAN', 'letter_in', id, { ulang });
+}
+
+async function submitOne(d: Deps, ctx: Ctx, id: number) {
   if (!can.manageIn(ctx.actor)) throw forbidden();
+  await d.uow.run((r) => submitInTx(r, ctx, id));
+}
+export const submit = submitOne;
+export const submitMany = (d: Deps, ctx: Ctx, ids: unknown) => {
+  if (!can.manageIn(ctx.actor)) throw forbidden();
+  return runBulk(ids, (id) => submitOne(d, ctx, id));
+};
+
+/** Penaklik menyetujui surat (lanjut ke surat disposisi) atau meminta revisi dengan catatan. */
+export async function review(d: Deps, ctx: Ctx, id: number, b: Body) {
+  if (!can.tinjau(ctx.actor)) throw forbidden('Hanya penaklik yang dapat meninjau surat masuk');
+  const aksi = oneOf(b.aksi, ['setuju', 'revisi'] as const, 'Keputusan');
+  const catatan = aksi === 'revisi' ? str(b.catatan, 'Catatan revisi', { max: 1000 }) : str(b.catatan, 'Catatan', { max: 1000, required: false });
   await d.uow.run(async (r) => {
     const li = await loadLetterIn(r, ctx.actor, id);
-    if (li.status !== 'DITERIMA') throw conflict('Surat sudah diteruskan');
-    await r.lettersIn.markForwarded(id);
-    await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: 'diteruskan', teks: 'Diteruskan kepada pimpinan, menunggu disposisi' });
-    await r.journal.notify(await r.users.activeIdsByRole(['pimpinan']), { tipe: 'disposisi', judul: 'Surat menunggu disposisi Anda', isi: `${li.no_agenda}: ${li.perihal}`, link: `/surat-masuk/${id}` });
-    await auditFor(r, ctx, 'SURAT_DITERUSKAN', 'letter_in', id);
+    if (li.status !== 'MENUNGGU_TINJAUAN') throw conflict('Surat ini tidak sedang menunggu tinjauan');
+    const staf = [...new Set([li.created_by, ...(await r.users.activeIdsByRole(['tu']))])];
+    if (aksi === 'setuju') {
+      await r.lettersIn.markForwarded(id);
+      await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: 'tinjau', teks: `Surat disetujui penaklik${catatan ? `: ${catatan}` : ''}. Buatkan dan unggah surat disposisi` });
+      await r.journal.notify([...staf, ...(await r.users.activeIdsByRole(['pimpinan']))], { tipe: 'tinjauan', judul: 'Surat disetujui, siapkan surat disposisi', isi: `${li.no_agenda}: ${li.perihal}`, link: `/surat-masuk/${id}` }, ctx.actor.id);
+    } else {
+      await r.lettersIn.setStatus(id, 'PERLU_REVISI');
+      await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: 'tinjau', teks: `Penaklik meminta revisi: ${catatan}` });
+      await r.journal.notify(staf, { tipe: 'tinjauan', judul: 'Surat perlu direvisi', isi: `${li.no_agenda}: ${catatan}`, link: `/surat-masuk/${id}` }, ctx.actor.id);
+    }
+    await auditFor(r, ctx, aksi === 'setuju' ? 'SURAT_DISETUJUI' : 'SURAT_PERLU_REVISI', 'letter_in', id, { catatan });
   });
 }
-export const forward = forwardOne;
-export const forwardMany = (d: Deps, ctx: Ctx, ids: unknown) => {
-  if (!can.manageIn(ctx.actor)) throw forbidden();
-  return runBulk(ids, (id) => forwardOne(d, ctx, id));
-};
 
 /* ---------- Disposisi ---------- */
 
@@ -216,11 +256,16 @@ async function disposeOne(d: Deps, ctx: Ctx, id: number, b: Body) {
   await d.uow.run(async (r) => {
     const li = await loadLetterIn(r, ctx.actor, id);
     if (isFinished(li.status)) throw conflict('Surat sudah selesai');
+    if (PRA_DISPOSISI.includes(li.status)) throw conflict('Surat belum disetujui penaklik, jadi belum dapat didisposisikan');
     if (deadline < today()) throw invalid('Batas waktu tidak boleh sebelum hari ini');
     const parent = parentId ? await r.dispositions.lockInLetter(parentId, id) : null;
     if (parentId && !parent) throw notFound('Disposisi induk tidak ditemukan');
     const may = can.dispose(ctx.actor) || (parent && holdsDisposition(ctx.actor, parent) && is(ctx.actor, 'pejabat'));
-    if (!may) throw forbidden('Hanya pimpinan atau pejabat penerima disposisi yang dapat meneruskan');
+    if (!may) throw forbidden('Hanya pimpinan, Tata Usaha, penaklik, atau pejabat penerima disposisi yang dapat menyerahkan disposisi');
+    // Disposisi pertama diserahkan bersama surat disposisi yang sudah ditandatangani dan diunggah.
+    if (!parentId && li.status === 'MENUNGGU_DISPOSISI' && (await r.attachments.countKategori('masuk', id, 'DISPOSISI')) === 0) {
+      throw invalid('Unggah surat disposisi (kategori Surat Disposisi) dahulu sebelum menyerahkannya kepada pejabat atau koordinator');
+    }
     for (const uid of toUsers) if (!(await r.users.isActive(uid))) throw invalid('Penerima tidak valid');
     for (const un of toUnits) if (!(await r.units.isActive(un))) throw invalid('Unit tidak valid');
     const created: number[] = [];
@@ -231,7 +276,7 @@ async function disposeOne(d: Deps, ctx: Ctx, id: number, b: Body) {
       const label = t.u ? await r.users.name(t.u) : await r.units.name(t.n!);
       const recipients = t.u ? [t.u] : await r.users.unitRecipients(t.n!);
       await r.journal.notify(recipients, { tipe: 'disposisi', judul: 'Anda menerima disposisi baru', isi: `${li.no_agenda}: ${li.perihal}. Batas waktu ${deadline}`, link: `/surat-masuk/${id}` }, ctx.actor.id);
-      await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: parentId ? 'forward' : 'disposisi', teks: `${parentId ? 'Disposisi diteruskan' : 'Disposisi diberikan'} kepada ${label}`, meta: { disposition_id: dispId, tindakan, deadline } });
+      await r.journal.event({ letterInId: id, userId: ctx.actor.id, tipe: parentId ? 'forward' : 'disposisi', teks: `${parentId ? 'Disposisi diteruskan' : 'Surat disposisi diserahkan'} kepada ${label}`, meta: { disposition_id: dispId, tindakan, deadline } });
     }
     if (parent) await r.dispositions.markForwarded(parent.id);
     await r.lettersIn.markDisposed(id, li.status);
@@ -241,7 +286,7 @@ async function disposeOne(d: Deps, ctx: Ctx, id: number, b: Body) {
 }
 export const dispose = disposeOne;
 export const disposeMany = (d: Deps, ctx: Ctx, b: Body) => {
-  if (!can.dispose(ctx.actor)) throw forbidden('Hanya pimpinan yang dapat memberi disposisi untuk banyak surat');
+  if (!is(ctx.actor, 'superadmin', 'pimpinan')) throw forbidden('Hanya pimpinan yang dapat memberi disposisi untuk banyak surat');
   return runBulk(b.ids, (id) => disposeOne(d, ctx, id, b));
 };
 
@@ -279,7 +324,7 @@ export async function assignTask(d: Deps, ctx: Ctx, id: number, b: Body) {
 /* ---------- Dokumen ---------- */
 
 export async function uploadDocuments(d: Deps, ctx: Ctx, id: number, b: Body, files: IncomingFile[]) {
-  const allowed = KATEGORI_IN.filter((k) => !['SURAT', 'DISPOSISI'].includes(k) || can.manageIn(ctx.actor));
+  const allowed = KATEGORI_IN.filter((k) => !['SURAT', 'DISPOSISI'].includes(k) || can.manageIn(ctx.actor) || can.dispose(ctx.actor));
   const kategori = oneOf(b.kategori || 'PENDUKUNG', allowed, 'Kategori');
   if (files.length === 0) throw invalid('Pilih file yang akan diunggah');
   for (const f of files) d.files.validate(f);

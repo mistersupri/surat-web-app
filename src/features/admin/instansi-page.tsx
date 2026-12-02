@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Textarea } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { DeleteDialog } from '@/components/app/delete-dialog';
 import { ActionDialog } from '@/components/app/action-dialog';
 import { BulkBar, SelectAll, SelectRow, useBulkAction, useSelection } from '@/components/app/bulk';
 import { ExportMenu, ImportButton, PagerFull, SortHead } from '@/components/app/data-table';
@@ -34,6 +35,7 @@ export function InstansiPage() {
   const bulk = useBulkAction(KEYS, (id) => rows.find((r) => r.id === id)?.nama || `Instansi ${id}`);
   const [edit, setEdit] = useState<Instansi | 'baru' | null>(null);
   const [confirm, setConfirm] = useState<boolean | null>(null);
+  const [del, setDel] = useState<Instansi | 'banyak' | null>(null);
   return (
     <Page wide>
       <PageHeader title="Instansi" intro="Instansi pengirim dan tujuan surat beserta unit kerjanya. Muncul sebagai pilihan saat mencatat surat masuk, surat keluar, dan saat membuat surat.">
@@ -73,7 +75,10 @@ export function InstansiPage() {
                       <TableCell className="hidden text-muted-foreground lg:table-cell">{[x.telepon, x.email].filter(Boolean).join(' · ') || '-'}</TableCell>
                       <TableCell className="hidden tabular-nums sm:table-cell">{x.jumlah_unit}</TableCell>
                       <TableCell className="hidden tabular-nums sm:table-cell">{x.jumlah_surat}</TableCell>
-                      <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => setEdit(x)} aria-label={`Ubah ${x.nama}`}>Ubah</Button></TableCell>
+                      <TableCell className="text-right"><span className="inline-flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => setEdit(x)} aria-label={`Ubah ${x.nama}`}>Ubah</Button>
+                        {!x.milik_sendiri && <Button size="sm" variant="destructive" onClick={() => setDel(x)} aria-label={`Hapus ${x.nama}`}>Hapus</Button>}
+                      </span></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -86,8 +91,18 @@ export function InstansiPage() {
       <BulkBar sel={sel}>
         <Button size="sm" variant="outline" onClick={() => setConfirm(true)}>Aktifkan</Button>
         <Button size="sm" variant="outline" onClick={() => setConfirm(false)}>Tandai tidak dipakai</Button>
+        <Button size="sm" variant="destructive" onClick={() => setDel('banyak')}>Hapus</Button>
       </BulkBar>
       {bulk.dialog}
+      {del && del !== 'banyak' && (
+        <DeleteDialog open onOpenChange={(o) => !o && setDel(null)} title={`Hapus instansi ${del.nama}?`} path={`/instansi/${del.id}`} keys={KEYS} success="Instansi sudah dihapus."
+          description="Hanya dapat dihapus bila belum dipakai. Yang sudah dipakai cukup ditandai tidak dipakai agar data lama tetap utuh." />
+      )}
+      {del === 'banyak' && (
+        <ActionDialog open onOpenChange={(o) => !o && setDel(null)} danger title={`Hapus ${sel.count} instansi?`} confirmLabel="Hapus" pending={bulk.pending}
+          description="Hanya yang belum dipakai yang terhapus. Sisanya dilaporkan beserta alasannya."
+          onConfirm={async () => { if (await bulk.run('/instansi/bulk/hapus', {}, 'dihapus', sel)) setDel(null); }} />
+      )}
       {confirm !== null && (
         <ActionDialog open onOpenChange={(o) => !o && setConfirm(null)} title={`${confirm ? 'Aktifkan' : 'Tandai tidak dipakai'} ${sel.count} instansi?`} confirmLabel={confirm ? 'Aktifkan' : 'Tandai tidak dipakai'} pending={bulk.pending}
           description={confirm ? 'Instansi kembali muncul sebagai saran.' : 'Instansi tidak muncul lagi sebagai saran. Surat lama tidak berubah.'}

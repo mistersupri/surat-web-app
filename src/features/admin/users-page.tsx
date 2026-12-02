@@ -17,7 +17,8 @@ import { Async, Empty } from '@/components/app/states';
 import { useAction } from '@/components/app/use-action';
 import { useListState } from '@/components/app/use-list-state';
 import { useUser } from '@/components/app/user-context';
-import { ROLE_LABEL, ROLES, type Role } from '@/domain/roles';
+import { ROLE_INFO, ROLE_LABEL, ROLES, type Role } from '@/domain/roles';
+import { DeleteDialog } from '@/components/app/delete-dialog';
 import { useUnits } from '@/features/letters-in/api';
 import { api, qs } from '@/lib/api-client';
 
@@ -25,14 +26,7 @@ interface UserRow { id: number; username: string; nama: string; nip: string | nu
 interface UserPage { items: UserRow[]; total: number; page: number; pageSize: number }
 type View = 'aktif' | 'nonaktif' | 'semua';
 
-const ROLE_DESC: Record<Role, string> = {
-  superadmin: 'Mengatur seluruh aplikasi.',
-  tu: 'Mencatat surat masuk dan meneruskannya.',
-  pimpinan: 'Memberi disposisi dan menyetujui surat keluar.',
-  pejabat: 'Menerima disposisi dan membagi tugas.',
-  pelaksana: 'Mengerjakan tugas dan menyusun konsep surat.',
-  viewer: 'Hanya melihat, tidak mengubah.',
-};
+const ROLE_DESC: Record<Role, string> = Object.fromEntries(ROLES.map((r) => [r, ROLE_INFO[r].ringkas])) as Record<Role, string>;
 
 const KEYS = ['users', 'user-options'];
 
@@ -43,6 +37,7 @@ export function UsersPage() {
   const params = { q, page, pageSize: size, sort, dir, aktif: view === 'aktif' ? '1' : view === 'nonaktif' ? '0' : '' };
   const [edit, setEdit] = useState<UserRow | 'baru' | null>(null);
   const [confirm, setConfirm] = useState<boolean | null>(null);
+  const [del, setDel] = useState<UserRow | 'banyak' | null>(null);
   const list = useQuery({
     queryKey: ['users', params],
     queryFn: () => api.get<UserPage>(`/users${qs(params)}`),
@@ -54,7 +49,7 @@ export function UsersPage() {
   return (
     <Page wide>
       <PageHeader title="Pengguna" intro="Orang yang dapat masuk ke aplikasi ini, beserta perannya.">
-        <ImportButton path="/users/impor" title="Impor pengguna dari Excel" desc="Peran ditulis dengan kodenya (superadmin, tu, pimpinan, pejabat, pelaksana, viewer) atau namanya. Kode unit harus sudah ada." keys={KEYS} />
+        <ImportButton path="/users/impor" title="Impor pengguna dari Excel" desc="Peran ditulis dengan kodenya (superadmin, tu, penaklik, pimpinan, sekretaris, pejabat, pelaksana, viewer) atau namanya. Kode unit harus sudah ada." keys={KEYS} />
         <ExportMenu path="/users" params={params} />
         <Button onClick={() => setEdit('baru')}><PlusIcon aria-hidden /> Tambah Pengguna</Button>
       </PageHeader>
@@ -90,7 +85,12 @@ export function UsersPage() {
                       <TableCell className="hidden md:table-cell">{ROLE_LABEL[u.role]}</TableCell>
                       <TableCell className="hidden lg:table-cell">{u.unit_nama || '-'}</TableCell>
                       <TableCell className="hidden sm:table-cell">{u.aktif ? <Badge tone="ok">Aktif</Badge> : <Badge tone="late">Dinonaktifkan</Badge>}</TableCell>
-                      <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => setEdit(u)} aria-label={`Ubah ${u.nama}`}>Ubah</Button></TableCell>
+                      <TableCell className="text-right">
+                        <span className="inline-flex gap-2">
+                          <Button variant="outline" size="sm" onClick={() => setEdit(u)} aria-label={`Ubah ${u.nama}`}>Ubah</Button>
+                          {u.id !== me.id && <Button variant="destructive" size="sm" onClick={() => setDel(u)} aria-label={`Hapus ${u.nama}`}>Hapus</Button>}
+                        </span>
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -104,8 +104,18 @@ export function UsersPage() {
       <BulkBar sel={sel}>
         <Button size="sm" variant="outline" onClick={() => setConfirm(true)}>Aktifkan</Button>
         <Button size="sm" variant="destructive" onClick={() => setConfirm(false)}>Nonaktifkan</Button>
+        <Button size="sm" variant="destructive" onClick={() => setDel('banyak')}>Hapus</Button>
       </BulkBar>
       {bulk.dialog}
+      {del && del !== 'banyak' && (
+        <DeleteDialog open onOpenChange={(o) => !o && setDel(null)} title={`Hapus akun ${del.nama}?`} path={`/users/${del.id}`} keys={KEYS} success="Akun sudah dihapus."
+          description="Akun hanya dapat dihapus bila belum pernah dipakai bekerja. Bila sudah punya riwayat, nonaktifkan saja agar riwayatnya tetap utuh." />
+      )}
+      {del === 'banyak' && (
+        <ActionDialog open onOpenChange={(o) => !o && setDel(null)} danger title={`Hapus ${sel.count} akun?`} confirmLabel="Hapus Akun" pending={bulk.pending}
+          description="Hanya akun yang belum punya riwayat yang terhapus. Sisanya dilaporkan, dan dapat dinonaktifkan."
+          onConfirm={async () => { if (await bulk.run('/users/bulk/hapus', {}, 'dihapus', sel)) setDel(null); }} />
+      )}
       {confirm !== null && (
         <ActionDialog open onOpenChange={(o) => !o && setConfirm(null)} title={`${confirm ? 'Aktifkan' : 'Nonaktifkan'} ${sel.count} pengguna?`}
           confirmLabel={confirm ? 'Aktifkan' : 'Nonaktifkan'} danger={!confirm} pending={bulk.pending}

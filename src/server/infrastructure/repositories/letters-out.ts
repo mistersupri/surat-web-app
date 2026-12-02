@@ -1,6 +1,6 @@
 import type { LetterOut } from '@/domain/letter-out';
 import type { LettersOutRepo, TemplatesRepo } from '@/server/application/ports';
-import type { Db } from '../db/client';
+import { tryDelete, type Db } from '../db/client';
 import { visibleLettersOut } from '../db/visibility';
 
 export const lettersOutRepo = (db: Db): LettersOutRepo => ({
@@ -8,7 +8,7 @@ export const lettersOutRepo = (db: Db): LettersOutRepo => ({
     const vis = visibleLettersOut(actor, 'lo', 1);
     return db.one<LetterOut>(`SELECT lo.* FROM letters_out lo WHERE lo.id=$1 AND ${vis.sql}`, [id, ...vis.params]);
   },
-  exists: async (id) => Boolean(await db.one('SELECT 1 FROM letters_out WHERE id=$1', [id])),
+  exists: async (id) => Boolean(await db.one('SELECT 1 FROM letters_out WHERE id=$1 AND deleted_at IS NULL', [id])),
   async isVisibleTo(user, id) {
     const vis = visibleLettersOut(user, 'lo', 1);
     return Boolean(await db.one(`SELECT 1 FROM letters_out lo WHERE lo.id=$1 AND ${vis.sql}`, [id, ...vis.params]));
@@ -31,6 +31,8 @@ export const lettersOutRepo = (db: Db): LettersOutRepo => ({
   markSent: async (id, metode, tanggal) => {
     await db.q(`UPDATE letters_out SET status='DIKIRIM', sent_at=$3::date + (now()::time), sent_method=$2, updated_at=now() WHERE id=$1`, [id, metode, tanggal]);
   },
+  setStatus: async (id, status) => { await db.q('UPDATE letters_out SET status=$1, updated_at=now() WHERE id=$2', [status, id]); },
+  addApproval: async (id, userId, aksi, catatan) => { await db.q('INSERT INTO approvals(letter_out_id,user_id,aksi,catatan) VALUES($1,$2,$3,$4)', [id, userId, aksi, catatan]); },
   cancel: async (id, alasan) => { await db.q(`UPDATE letters_out SET status='DIBATALKAN', batal_alasan=$2, updated_at=now() WHERE id=$1`, [id, alasan]); },
   signedCount: async (id) => (await db.one<{ n: number }>(`SELECT count(*)::int AS n FROM attachments WHERE letter_out_id=$1 AND kategori='TTD'`, [id]))!.n,
   approvals: (id) => db.all('SELECT a.*, u.nama AS user_nama FROM approvals a JOIN users u ON u.id=a.user_id WHERE a.letter_out_id=$1 ORDER BY a.id', [id]) as never,
@@ -82,6 +84,10 @@ export const templatesRepo = (db: Db): TemplatesRepo => ({
     await db.q('UPDATE template_versions SET aktif=FALSE WHERE template_id=$1', [templateId]);
     await db.q('UPDATE template_versions SET aktif=TRUE WHERE id=$1', [versionId]);
     return v.versi;
+  },
+  async remove(id) {
+    const paths = (await db.all<{ file_path: string }>('SELECT file_path FROM template_versions WHERE template_id=$1', [id])).map((v) => v.file_path);
+    return { hasil: await tryDelete(db, 'DELETE FROM templates WHERE id=$1', [id]), paths };
   },
   setFields: async (versionId, fields) => { await db.q('UPDATE template_versions SET fields=$1 WHERE id=$2', [JSON.stringify(fields), versionId]); },
 });

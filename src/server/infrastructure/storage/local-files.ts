@@ -55,6 +55,7 @@ export function localFileStorage(root: string, maxBytes: number): FileStorage {
       return rel;
     },
     read: (rel) => fs.readFile(abs(rel)),
+    remove: (rel) => fs.rm(abs(rel), { force: true }),
     mimeFor: (ext) => ALLOWED[ext] || 'application/octet-stream',
   };
 }

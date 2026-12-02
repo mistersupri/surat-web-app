@@ -5,4 +5,6 @@ export const GET = route<{ id: string }>(async ({ deps, ctx, params }) => templa
 
 export const PUT = route<{ id: string }>(async ({ deps, ctx, params, body }) => templates.update(deps, ctx, idParam(params.id), (await body()).fields));
 
+export const DELETE = route<{ id: string }>(async ({ deps, ctx, params }) => templates.remove(deps, ctx, idParam(params.id)));
+
 export const dynamic = 'force-dynamic';
