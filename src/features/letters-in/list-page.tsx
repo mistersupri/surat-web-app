@@ -10,6 +10,7 @@ import { FilterButtons, SearchForm } from '@/components/app/list-controls';
 import { ExportMenu, FilterPanel, ImportButton, PagerFull, SortHead } from '@/components/app/data-table';
 import { Field } from '@/components/app/form-field';
 import { Input, NativeSelect } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { PRIORITAS } from '@/domain/letter-in';
 import { useRefValues } from '@/features/reference/api';
 import { Page, PageHeader, Panel } from '@/components/app/page';
@@ -137,7 +138,7 @@ export function LettersInPage() {
               <Field label="Sampai tanggal">{(p) => <Input {...p} type="date" value={f.sampai} onChange={(e) => setF({ ...f, sampai: e.target.value })} />}</Field>
               <Field label="Sifat">{(p) => <NativeSelect {...p} value={f.sifat} onChange={(e) => setF({ ...f, sifat: e.target.value })}><option value="">Semua sifat</option>{sifatList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
               <Field label="Prioritas">{(p) => <NativeSelect {...p} value={f.prioritas} onChange={(e) => setF({ ...f, prioritas: e.target.value })}><option value="">Semua prioritas</option>{PRIORITAS.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
-              <Field label="Jenis surat">{(p) => <NativeSelect {...p} value={f.jenis} onChange={(e) => setF({ ...f, jenis: e.target.value })}><option value="">Semua jenis</option>{jenisList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+              <Field label="Jenis surat">{(p) => <Combobox {...p} value={f.jenis} onChange={(x) => setF({ ...f, jenis: x })} emptyLabel="Semua jenis" placeholder="Semua jenis" options={jenisList.map((x) => ({ value: x }))} searchPlaceholder="Cari jenis surat…" />}</Field>
               <KlasifikasiField value={f.klasifikasi} onChange={(v) => setF({ ...f, klasifikasi: v })} hint="Kosongkan untuk semua klasifikasi." />
             </FilterPanel>
           </div>

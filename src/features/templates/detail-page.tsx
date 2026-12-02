@@ -8,6 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ActionDialog } from '@/components/app/action-dialog';
 import { FilePicker } from '@/components/app/file-picker';
@@ -89,7 +90,7 @@ function EditDialog({ t, onClose }: { t: TemplateDetail['template']; onClose: ()
     <ActionDialog open onOpenChange={(o) => !o && onClose()} title="Ubah keterangan template" error={save.error?.message} confirmLabel="Simpan Perubahan" pending={save.isPending} onConfirm={() => save.mutate()}>
       <div className="flex flex-col gap-5">
         <Field label="Nama template" required>{(p) => <Input {...p} value={v.nama} onChange={put('nama')} />}</Field>
-        <Field label="Jenis surat" required hint="Pilih dari daftar jenis surat di Data Referensi, atau ketik yang lain.">{(p) => <><Input {...p} list="jenis-surat" value={v.jenis} onChange={put('jenis')} autoComplete="off" /><datalist id="jenis-surat">{jenisList.map((x) => <option key={x} value={x} />)}</datalist></>}</Field>
+        <Field label="Jenis surat" required hint="Pilih dari daftar jenis surat di Data Referensi, atau ketik yang lain.">{(p) => <Combobox {...p} allowCustom value={v.jenis} onChange={(x) => put('jenis')({ target: { value: x } })} options={jenisList.map((x) => ({ value: x }))} placeholder="Pilih atau tulis jenis surat" searchPlaceholder="Cari jenis surat…" />}</Field>
         <Field label="Kode klasifikasi">{(p) => <Input {...p} value={v.kode_klasifikasi} onChange={put('kode_klasifikasi')} />}</Field>
         <Field label="Keterangan">{(p) => <Textarea {...p} value={v.deskripsi} onChange={put('deskripsi')} />}</Field>
         <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border px-3 text-sm">

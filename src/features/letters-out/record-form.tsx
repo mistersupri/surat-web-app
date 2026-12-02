@@ -9,10 +9,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { OcrProgress, useOcrProgress } from '@/components/app/ocr-progress';
+import { Combobox } from '@/components/ui/combobox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { ChoiceRow, Choices, Field } from '@/components/app/form-field';
 import { FilePicker } from '@/components/app/file-picker';
-import { Loading } from '@/components/app/states';
 import { SIFAT } from '@/domain/letter-in';
 import { REF_KATEGORI } from '@/domain/reference';
 import { useRefValues } from '@/features/reference/api';
@@ -61,6 +62,7 @@ export function RecordForm({ initial, existingNomor, withFiles, allowSudahTtd, f
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [ocr, setOcr] = useState<Ocr | null>(null);
   const [reading, setReading] = useState(false);
+  const prog = useOcrProgress();
   const scanInput = useRef<HTMLInputElement>(null);
   const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
   const sifatList = useRefValues('sifat', SIFAT);
@@ -75,9 +77,10 @@ export function RecordForm({ initial, existingNomor, withFiles, allowSudahTtd, f
     const pdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     if (!pdf && !/^image\/(jpeg|png|webp)$/.test(file.type)) { toast.error('Gunakan PDF, atau foto JPG, PNG, WebP.'); return; }
     setFiles((cur) => (cur.some((x) => x.name === file.name && x.size === file.size) ? cur : [file, ...cur]));
-    setReading(true);
+    setReading(true); prog.start();
     try {
-      const r = await api.upload<Ocr>('/ocr/surat-keluar', {}, { foto: file });
+      const r = await api.upload<Ocr>('/ocr/surat-keluar', {}, { foto: file }, prog.onUpload);
+      prog.finish();
       setOcr(r);
       const g = (k: string) => r.fields[k]?.value || '';
       const signer = g('penandatangan') ? matchSigner(signers, g('penandatangan')) : undefined;
@@ -97,6 +100,7 @@ export function RecordForm({ initial, existingNomor, withFiles, allowSudahTtd, f
       }));
       toast.success('Isian diambil dari pindaian. Periksa sebelum menyimpan.');
     } catch (e) {
+      prog.reset();
       toast.error((e as Error).message);
     } finally {
       setReading(false);
@@ -138,7 +142,7 @@ export function RecordForm({ initial, existingNomor, withFiles, allowSudahTtd, f
             <Button type="button" onClick={() => scanInput.current?.click()} disabled={reading}><ScanTextIcon aria-hidden /> {reading ? 'Sedang membaca…' : 'Pilih berkas dan isi otomatis'}</Button>
           </div>
           <input ref={scanInput} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => readScan(e.target.files?.[0])} />
-          {reading && <Loading label="Membaca halaman pertama… biasanya 5 sampai 15 detik." rows={2} />}
+          {reading && <OcrProgress percent={prog.percent} stage={prog.stage} fileName={files[0]?.name} />}
           {ocr && !reading && (
             <div className="grid items-start gap-3 md:grid-cols-[160px_1fr]">
               {ocr.preview && <img src={ocr.preview} alt="Halaman pertama surat" className="hidden w-full rounded-lg border border-border md:block" />}
@@ -174,15 +178,13 @@ export function RecordForm({ initial, existingNomor, withFiles, allowSudahTtd, f
         <InstansiUnitFields instansiLabel="Instansi tujuan" unitLabel="Unit kerja tujuan" instansi={f.instansi} unit={f.unit_kerja}
           onInstansi={(v) => setF((s) => ({ ...s, instansi: v }))} onUnit={(v) => setF((s) => ({ ...s, unit_kerja: v }))} />
         <Field label="Tanggal surat" required error={errs.tgl_surat}>{(p) => <><Input {...p} type="date" value={f.tgl_surat} onChange={set('tgl_surat')} /><OcrNote ocr={ocr} k="tgl_surat" /></>}</Field>
-        <Field label="Jenis surat" required>{(p) => <><NativeSelect {...p} value={f.jenis} onChange={set('jenis')}>{withCurrent(jenisList, f.jenis).map((x) => <option key={x}>{x}</option>)}</NativeSelect><OcrNote ocr={ocr} k="jenis" optional /></>}</Field>
+        <Field label="Jenis surat" required>{(p) => <><Combobox {...p} value={f.jenis} onChange={(x) => set('jenis')({ target: { value: x } })} options={withCurrent(jenisList, f.jenis).map((x) => ({ value: x }))} searchPlaceholder="Cari jenis surat…" /><OcrNote ocr={ocr} k="jenis" optional /></>}</Field>
         <Field label="Sifat surat" required>{(p) => <><NativeSelect {...p} value={f.sifat} onChange={set('sifat')}>{withCurrent(sifatList, f.sifat).map((x) => <option key={x}>{x}</option>)}</NativeSelect><OcrNote ocr={ocr} k="sifat" optional /></>}</Field>
         <Field label="Lampiran" hint="Contoh: 1 berkas, 4 lembar.">{(p) => <><Input {...p} value={f.lampiran} onChange={set('lampiran')} /><OcrNote ocr={ocr} k="lampiran" optional /></>}</Field>
         <Field className="sm:col-span-2" label="Ditandatangani oleh">
           {(p) => (
-            <NativeSelect {...p} value={f.penandatangan_id} onChange={set('penandatangan_id')}>
-              <option value="">Tidak dicatat</option>
-              {signers.map((u) => <option key={u.id} value={u.id}>{u.nama}{u.jabatan ? `, ${u.jabatan}` : ''}</option>)}
-            </NativeSelect>
+            <Combobox {...p} value={f.penandatangan_id} onChange={(x) => set('penandatangan_id')({ target: { value: x } })} emptyLabel="Tidak dicatat" placeholder="Tidak dicatat"
+              searchPlaceholder="Cari nama atau jabatan…" options={signers.map((u) => ({ value: String(u.id), label: u.nama, description: u.jabatan || undefined }))} />
           )}
         </Field>
         <Field className="sm:col-span-2" label="Catatan">{(p) => <Input {...p} value={f.catatan} onChange={set('catatan')} />}</Field>
