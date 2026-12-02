@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input, Textarea } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { ActionDialog } from '@/components/app/action-dialog';
 import { FilePicker } from '@/components/app/file-picker';
 import { Field } from '@/components/app/form-field';
@@ -69,7 +70,7 @@ function NewTemplateDialog({ onClose }: { onClose: () => void }) {
       }}>
       <div className="flex flex-col gap-5">
         <Field label="Nama template" required hint="Misalnya: Surat Undangan Rapat">{(p) => <Input {...p} value={v.nama} onChange={put('nama')} />}</Field>
-        <Field label="Jenis surat" required hint="Pilih dari daftar jenis surat di Data Referensi, atau ketik yang lain.">{(p) => <><Input {...p} list="jenis-surat" value={v.jenis} onChange={put('jenis')} autoComplete="off" /><datalist id="jenis-surat">{jenisList.map((x) => <option key={x} value={x} />)}</datalist></>}</Field>
+        <Field label="Jenis surat" required hint="Pilih dari daftar jenis surat di Data Referensi, atau ketik yang lain.">{(p) => <Combobox {...p} allowCustom value={v.jenis} onChange={(x) => put('jenis')({ target: { value: x } })} options={jenisList.map((x) => ({ value: x }))} placeholder="Pilih atau tulis jenis surat" searchPlaceholder="Cari jenis surat…" />}</Field>
         <Field label="Kode template" required hint="Huruf kecil, angka, dan strip. Misalnya: undangan-rapat">{(p) => <Input {...p} value={v.kode} autoCapitalize="none" onChange={(e) => setV((s) => ({ ...s, kode: e.target.value.toLowerCase() }))} />}</Field>
         <Field label="Kode klasifikasi" hint="Dipakai pada nomor surat. Bila kosong, memakai kode bawaan kantor.">{(p) => <Input {...p} value={v.kode_klasifikasi} onChange={put('kode_klasifikasi')} />}</Field>
         <Field label="Keterangan">{(p) => <Textarea {...p} value={v.deskripsi} onChange={put('deskripsi')} />}</Field>

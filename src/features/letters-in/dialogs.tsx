@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { CheckIcon, MinusIcon } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -127,10 +128,8 @@ export function TaskDialog({ data, ...o }: DialogProps & { data: LetterInDetail 
       <Field label="Judul tugas" required>{(p) => <Input {...p} value={f.judul} onChange={(e) => setF({ ...f, judul: e.target.value })} placeholder="Contoh: Menyiapkan data peserta didik" />}</Field>
       <Field label="Siapa yang mengerjakan" required>
         {(p) => (
-          <NativeSelect {...p} value={f.pic_user_id} onChange={(e) => setF({ ...f, pic_user_id: e.target.value })}>
-            <option value="">Pilih pegawai</option>
-            {(users.data || []).filter((u) => u.role !== 'viewer').map((u) => <option key={u.id} value={u.id}>{u.nama}{u.unit_nama ? ` (${u.unit_nama})` : ''}</option>)}
-          </NativeSelect>
+          <Combobox {...p} value={f.pic_user_id} onChange={(x) => setF({ ...f, pic_user_id: x })} emptyLabel="Pilih pegawai" placeholder="Pilih pegawai"
+            searchPlaceholder="Cari nama atau unit…" options={(users.data || []).filter((u) => u.role !== 'viewer').map((u) => ({ value: String(u.id), label: u.nama, description: u.unit_nama || undefined }))} />
         )}
       </Field>
       <Field label="Harus selesai paling lambat" required>{(p) => <Input {...p} type="date" min={todayIso()} value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} />}</Field>
@@ -229,7 +228,7 @@ export function EditDialog({ data, ...o }: DialogProps & { data: LetterInDetail 
       <Field label="Nomor surat" required>{(p) => <Input {...p} value={f.no_surat} onChange={s('no_surat')} />}</Field>
       <KlasifikasiField value={f.kode_klasifikasi} onChange={(v) => setF({ ...f, kode_klasifikasi: v })} />
       <Field label="Tanggal surat" required>{(p) => <Input {...p} type="date" value={f.tgl_surat} onChange={s('tgl_surat')} />}</Field>
-      <Field label="Jenis surat" required>{(p) => <NativeSelect {...p} value={f.jenis} onChange={s('jenis')}>{(jenisList.includes(f.jenis) ? jenisList : [f.jenis, ...jenisList]).map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+      <Field label="Jenis surat" required>{(p) => <Combobox {...p} value={f.jenis} onChange={(x) => s('jenis')({ target: { value: x } } as never)} options={(jenisList.includes(f.jenis) ? jenisList : [f.jenis, ...jenisList]).map((x) => ({ value: x }))} searchPlaceholder="Cari jenis surat…" />}</Field>
       <InstansiUnitFields instansiLabel="Instansi pengirim" unitLabel="Unit kerja pengirim" instansi={f.instansi} unit={f.unit_kerja}
         onInstansi={(v) => setF((c) => ({ ...c, instansi: v }))} onUnit={(v) => setF((c) => ({ ...c, unit_kerja: v }))} />
       <Field label="Pengirim (nama atau jabatan)" required>{(p) => <Input {...p} value={f.asal} onChange={s('asal')} />}</Field>

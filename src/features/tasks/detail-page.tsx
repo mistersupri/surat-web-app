@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { ActionDialog } from '@/components/app/action-dialog';
 import { FileList } from '@/components/app/file-list';
@@ -83,7 +84,7 @@ function EditDialog({ d, open, onOpenChange }: { d: TaskDetail; open: boolean; o
   return (
     <ActionDialog open={open} onOpenChange={onOpenChange} title="Ubah tugas" confirmLabel="Simpan Perubahan" pending={act.isPending} onConfirm={() => act.mutate()}>
       <Field label="Judul tugas" required>{(p) => <Input {...p} value={f.judul} onChange={(e) => setF({ ...f, judul: e.target.value })} />}</Field>
-      <Field label="Siapa yang mengerjakan" required>{(p) => <NativeSelect {...p} value={f.pic_user_id} onChange={(e) => setF({ ...f, pic_user_id: e.target.value })}>{(users.data || []).filter((u) => u.role !== 'viewer').map((u) => <option key={u.id} value={u.id}>{u.nama}</option>)}</NativeSelect>}</Field>
+      <Field label="Siapa yang mengerjakan" required>{(p) => <Combobox {...p} value={String(f.pic_user_id ?? '')} onChange={(x) => setF({ ...f, pic_user_id: x })} searchPlaceholder="Cari nama…" options={(users.data || []).filter((u) => u.role !== 'viewer').map((u) => ({ value: String(u.id), label: u.nama, description: u.unit_nama || undefined }))} />}</Field>
       <Field label="Harus selesai paling lambat" required>{(p) => <Input {...p} type="date" value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} />}</Field>
       <Field label="Seberapa mendesak" required>{(p) => <NativeSelect {...p} value={f.prioritas} onChange={(e) => setF({ ...f, prioritas: e.target.value })}>{PRIORITAS.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
       <Field label="Penjelasan">{(p) => <Textarea {...p} value={f.deskripsi} onChange={(e) => setF({ ...f, deskripsi: e.target.value })} />}</Field>

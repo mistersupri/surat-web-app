@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ActionDialog } from '@/components/app/action-dialog';
 import { ExportMenu, FilterPanel, ImportButton, PagerFull, SortHead } from '@/components/app/data-table';
@@ -278,7 +279,7 @@ function SuratSection() {
           <SearchForm value={q} onSearch={(v) => set({ q: v })} label="Cari di arsip" placeholder="Nomor, perihal, atau pihak" className="w-full sm:w-80" />
           <FilterPanel count={active.length} onReset={() => { setF(EMPTY_F); set({ ...EMPTY_F }); }} onApply={() => set({ ...f })}>
             <Field label="Kategori surat">{(p) => <NativeSelect {...p} value={f.kategori} onChange={put('kategori')}><option value="">Surat masuk dan keluar</option><option value="masuk">Surat masuk</option><option value="keluar">Surat keluar</option></NativeSelect>}</Field>
-            <Field label="Jenis surat">{(p) => <NativeSelect {...p} value={f.jenis} onChange={put('jenis')}><option value="">Semua jenis</option>{jenisList.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
+            <Field label="Jenis surat">{(p) => <Combobox {...p} value={f.jenis} onChange={(x) => put('jenis')({ target: { value: x } })} emptyLabel="Semua jenis" placeholder="Semua jenis" options={jenisList.map((x) => ({ value: x }))} searchPlaceholder="Cari jenis surat…" />}</Field>
             <Field label="Tahun">{(p) => <NativeSelect {...p} value={f.tahun} onChange={put('tahun')}><option value="">Semua tahun</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</NativeSelect>}</Field>
             <Field label="Bulan">{(p) => <NativeSelect {...p} value={f.bulan} onChange={put('bulan')}><option value="">Semua bulan</option>{BULAN.map((b, i) => <option key={b} value={i + 1}>{b}</option>)}</NativeSelect>}</Field>
             <Field label="Dari tanggal">{(p) => <Input {...p} type="date" value={f.dari} onChange={put('dari')} />}</Field>

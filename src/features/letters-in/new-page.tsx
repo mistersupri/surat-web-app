@@ -11,6 +11,8 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { OcrProgress, useOcrProgress } from '@/components/app/ocr-progress';
+import { Combobox } from '@/components/ui/combobox';
 import { Field } from '@/components/app/form-field';
 import { FilePicker } from '@/components/app/file-picker';
 import { Page, PageHeader, Section } from '@/components/app/page';
@@ -45,6 +47,7 @@ export function NewLetterInPage() {
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
   const [ocr, setOcr] = useState<Ocr | null>(null);
   const [reading, setReading] = useState(false);
+  const prog = useOcrProgress();
   const [errs, setErrs] = useState<Partial<Record<keyof Form, string>>>({});
   const cam = useRef<HTMLInputElement>(null);
   const sifatList = useRefValues('sifat', SIFAT);
@@ -58,10 +61,11 @@ export function NewLetterInPage() {
     if (!file) return;
     const pdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     if (!pdf && !/^image\/(jpeg|png|webp)$/.test(file.type)) { toast.error('Gunakan foto JPG, PNG, WebP, atau file PDF.'); return; }
-    setMode('foto'); setReading(true); setOcr(null);
+    setMode('foto'); setReading(true); setOcr(null); prog.start();
     setPhoto({ file, url: pdf ? '' : URL.createObjectURL(file) });
     try {
-      const r = await api.upload<Ocr>('/ocr/surat-masuk', {}, { foto: file });
+      const r = await api.upload<Ocr>('/ocr/surat-masuk', {}, { foto: file }, prog.onUpload);
+      prog.finish();
       setOcr(r);
       if (r.preview) setPhoto({ file, url: r.preview });
       const g = (k: string) => r.fields[k]?.value;
@@ -71,6 +75,7 @@ export function NewLetterInPage() {
         jenis: g('jenis') || s.jenis, sifat: g('sifat') || 'Biasa', lampiran: g('lampiran') || '',
       }));
     } catch (e) {
+      prog.reset();
       toast.error((e as Error).message);
       setOcr({ fields: {}, quality: { warnings: [(e as Error).message], meanConf: 0 }, failed: true });
     } finally {
@@ -138,7 +143,7 @@ export function NewLetterInPage() {
           <Field className="sm:col-span-2" label="Perihal" required error={errs.perihal}>{(p) => <><Textarea {...p} rows={2} value={f.perihal} onChange={set('perihal')} /><OcrNote ocr={ocr} k="perihal" /></>}</Field>
           <Field label="Nomor surat" required error={errs.no_surat} hint="Ditulis persis seperti di surat.">{(p) => <><Input {...p} value={f.no_surat} onChange={set('no_surat')} /><OcrNote ocr={ocr} k="no_surat" /></>}</Field>
           <Field label="Tanggal surat" required>{(p) => <><Input {...p} type="date" value={f.tgl_surat} onChange={set('tgl_surat')} /><OcrNote ocr={ocr} k="tgl_surat" /></>}</Field>
-          <Field label="Jenis surat" required hint="Nota Dinas, Surat Tugas, Undangan, dan lainnya.">{(p) => <><NativeSelect {...p} value={f.jenis} onChange={set('jenis')}>{withCurrent(jenisList, f.jenis).map((x) => <option key={x}>{x}</option>)}</NativeSelect><OcrNote ocr={ocr} k="jenis" optional /></>}</Field>
+          <Field label="Jenis surat" required hint="Nota Dinas, Surat Tugas, Undangan, dan lainnya.">{(p) => <><Combobox {...p} value={f.jenis} onChange={(x) => set('jenis')({ target: { value: x } } as never)} options={withCurrent(jenisList, f.jenis).map((x) => ({ value: x }))} searchPlaceholder="Cari jenis surat…" /><OcrNote ocr={ocr} k="jenis" optional /></>}</Field>
           <KlasifikasiField value={f.kode_klasifikasi} onChange={(v) => setF((s) => ({ ...s, kode_klasifikasi: v }))} hint="Kode di nomor surat, mis. PK.00.00. Boleh dikosongkan." />
           <Field label="Sifat surat" required>{(p) => <><NativeSelect {...p} value={f.sifat} onChange={set('sifat')}>{withCurrent(sifatList, f.sifat).map((x) => <option key={x}>{x}</option>)}</NativeSelect><OcrNote ocr={ocr} k="sifat" /></>}</Field>
           <Field label="Lampiran" hint="Contoh: 1 berkas.">{(p) => <Input {...p} value={f.lampiran} onChange={set('lampiran')} />}</Field>
@@ -196,7 +201,7 @@ export function NewLetterInPage() {
         </figure>
         <div className="flex flex-col gap-5">
           {reading ? (
-            <Card><CardContent className="flex flex-col gap-2"><p className="font-semibold">Sedang membaca surat…</p><p className="text-sm text-muted-foreground">Biasanya 5 sampai 15 detik. Jangan tutup halaman ini.</p><Loading rows={3} /></CardContent></Card>
+            <Card><CardContent><OcrProgress percent={prog.percent} stage={prog.stage} fileName={photo?.file.name} /></CardContent></Card>
           ) : ocr && (
             <>
               {ocr.quality.warnings.map((w) => <Alert key={w} variant="warn">{w}</Alert>)}

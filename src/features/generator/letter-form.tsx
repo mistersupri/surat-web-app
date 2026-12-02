@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { Field } from '@/components/app/form-field';
 import { ErrorState, Loading } from '@/components/app/states';
 import { RichEditor } from '@/components/app/rich-editor';
@@ -132,10 +133,8 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
         <Block title="Penanda tangan">
           <Field className="sm:col-span-2" label="Ditandatangani oleh" required hint="Nama, jabatan, dan NIP diambil dari akun pengguna.">
             {(p) => (
-              <NativeSelect {...p} value={f.penandatangan_id ?? ''} onChange={(e) => put({ penandatangan_id: e.target.value ? Number(e.target.value) : null })}>
-                <option value="">Pilih penanda tangan</option>
-                {signers.map((u) => <option key={u.id} value={u.id}>{u.nama}{u.jabatan ? `, ${u.jabatan}` : ''}</option>)}
-              </NativeSelect>
+              <Combobox {...p} value={f.penandatangan_id != null ? String(f.penandatangan_id) : ''} onChange={(x) => put({ penandatangan_id: x ? Number(x) : null })} emptyLabel="Pilih penanda tangan" placeholder="Pilih penanda tangan"
+                searchPlaceholder="Cari nama atau jabatan…" options={signers.map((u) => ({ value: String(u.id), label: u.nama, description: u.jabatan || undefined }))} />
             )}
           </Field>
         </Block>
