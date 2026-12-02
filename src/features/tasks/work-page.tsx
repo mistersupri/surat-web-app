@@ -20,6 +20,7 @@ import { slaIndicator } from '@/domain/sla';
 import { api } from '@/lib/api-client';
 import { fmtDate, todayIso } from '@/lib/format';
 import { useDispositions, useTasks, type DispRow, type TaskRow } from './api';
+import { can } from '@/domain/roles';
 
 type View = 'disposisi' | 'tugas' | 'diberikan';
 const KEYS = ['dispositions', 'tasks', 'dashboard', 'letter', 'task'];
@@ -113,7 +114,7 @@ export function WorkPage() {
   const ls = useListState<View>('disposisi', { sort: 'tenggat', dir: 'asc' });
   const { view, set, sort, dir } = ls;
   const [done, setDone] = useState(false);
-  const gives = ['superadmin', 'pimpinan', 'pejabat'].includes(user.role);
+  const gives = can.assign(user);
   const disp = useDispositions(done ? { scope: 'saya', status: 'DITERUSKAN,SELESAI,DIKEMBALIKAN' } : { scope: 'saya', status: 'BARU,DITERIMA' });
   const mineParams = { ...(done ? { scope: 'saya', status: 'SELESAI,DIBATALKAN' } : { scope: 'saya', antrian: 'terbuka' }), sort, dir };
   const mine = useTasks(mineParams);

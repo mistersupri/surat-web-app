@@ -1,5 +1,5 @@
 import { forbidden, invalid, isAppError, notFound } from '@/domain/errors';
-import { can, is } from '@/domain/roles';
+import { can } from '@/domain/roles';
 import { klasifikasiFromNomor } from '@/domain/reference';
 import { normalizeTrackCode, publicSteps, TRACK_EXPIRY_DAYS } from '@/domain/tracking';
 import { auditFor, type AnonCtx, type Ctx, type Deps } from './context';
@@ -12,7 +12,7 @@ export async function openAttachment(d: Deps, ctx: Ctx, id: number) {
   const a = await r.attachments.find(id);
   if (!a) throw notFound('File tidak ditemukan');
   if (a.letter_in_id) {
-    if (is(ctx.actor, 'viewer')) throw forbidden('Pemantau tidak dapat membuka dokumen');
+    if (!can.openFiles(ctx.actor)) throw forbidden('Peran Anda tidak dapat membuka dokumen');
     await loadLetterIn(r, ctx.actor, a.letter_in_id);
   } else if (a.letter_out_id) {
     await loadLetterOut(r, ctx.actor, a.letter_out_id);
@@ -33,7 +33,7 @@ const isPdf = (b: Buffer) => b.subarray(0, 5).toString('latin1') === '%PDF-';
  * ditandatangani (siapa pun yang boleh mencatat surat keluar).
  */
 export async function readLetterPhoto(d: Deps, ctx: Ctx, file: IncomingFile | null, kind: OcrKind = 'masuk') {
-  if (kind === 'masuk' ? !is(ctx.actor, 'superadmin', 'tu') : !can.writeOut(ctx.actor)) throw forbidden();
+  if (kind === 'masuk' ? !can.ocr(ctx.actor) : !can.writeOut(ctx.actor)) throw forbidden();
   d.limiter.hit(`ocr:${ctx.actor.id}`, 10 * 60 * 1000, 20);
   if (!file) throw invalid('Pilih foto atau PDF surat');
   if (file.buffer.length > 12 * 1024 * 1024) throw invalid('File terlalu besar (maks 12 MB)');

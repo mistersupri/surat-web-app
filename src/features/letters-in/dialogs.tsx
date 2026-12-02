@@ -23,6 +23,7 @@ import { useRefValues } from '@/features/reference/api';
 import { InstansiUnitFields, KlasifikasiField } from '@/features/reference/pickers';
 import { REF_KATEGORI } from '@/domain/reference';
 import { KEYS, useUnits, useUserOptions, type DispositionView, type LetterInDetail } from './api';
+import { can } from '@/domain/roles';
 
 interface DialogProps { open: boolean; onOpenChange: (o: boolean) => void }
 const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -44,7 +45,7 @@ export function DisposeFields({ f, setF, onlyStaff = false }: { f: DisposeForm; 
   const tindakanList = useRefValues('tindakan', TINDAKAN);
   const users = useUserOptions();
   const units = useUnits();
-  const people = (users.data || []).filter((u) => u.id !== me.id && u.role !== 'viewer' && (!onlyStaff || ['pejabat', 'pelaksana'].includes(u.role)));
+  const people = (users.data || []).filter((u) => u.id !== me.id && can.work(u) && (!onlyStaff || can.assignable(u)));
   return (
     <>
       <Choices legend="1. Kepada unit kerja" hint="Pejabat di unit itu yang akan menerima.">
@@ -129,7 +130,7 @@ export function TaskDialog({ data, ...o }: DialogProps & { data: LetterInDetail 
       <Field label="Siapa yang mengerjakan" required>
         {(p) => (
           <Combobox {...p} value={f.pic_user_id} onChange={(x) => setF({ ...f, pic_user_id: x })} emptyLabel="Pilih pegawai" placeholder="Pilih pegawai"
-            searchPlaceholder="Cari nama atau unit…" options={(users.data || []).filter((u) => u.role !== 'viewer').map((u) => ({ value: String(u.id), label: u.nama, description: u.unit_nama || undefined }))} />
+            searchPlaceholder="Cari nama atau unit…" options={(users.data || []).filter((u) => can.work(u)).map((u) => ({ value: String(u.id), label: u.nama, description: u.unit_nama || undefined }))} />
         )}
       </Field>
       <Field label="Harus selesai paling lambat" required>{(p) => <Input {...p} type="date" min={todayIso()} value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} />}</Field>
@@ -152,7 +153,7 @@ export function UploadDialog({ data, initial = 'PENDUKUNG', ...o }: DialogProps 
   const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState('');
   const act = useAction(() => api.upload(`/letters-in/${data.letter.id}/lampiran`, { kategori }, { files }), { success: 'Dokumen sudah tersimpan.', keys: KEYS, onDone: () => { setFiles([]); o.onOpenChange(false); } });
-  const opts = [['PENDUKUNG', 'Dokumen pendukung'], ['HASIL', 'Hasil pekerjaan'], ['DRAF', 'Draf'], ['FINAL', 'Dokumen akhir'], ['BUKTI', 'Bukti'], ...(['tu', 'superadmin'].includes(user.role) ? [['SURAT', 'Hasil pindai surat masuk']] : []), ...(['tu', 'superadmin', 'penaklik', 'pimpinan'].includes(user.role) ? [['DISPOSISI', 'Surat disposisi (sudah ditandatangani)']] : [])];
+  const opts = [['PENDUKUNG', 'Dokumen pendukung'], ['HASIL', 'Hasil pekerjaan'], ['DRAF', 'Draf'], ['FINAL', 'Dokumen akhir'], ['BUKTI', 'Bukti'], ...(can.manageIn(user) ? [['SURAT', 'Hasil pindai surat masuk']] : []), ...(can.dispose(user) ? [['DISPOSISI', 'Surat disposisi (sudah ditandatangani)']] : [])];
   return (
     <ActionDialog {...o} title="Tambah dokumen" description="Dokumen tersimpan bersama surat ini. File dengan nama yang sama menjadi versi baru, versi lama tidak hilang."
       error={err} confirmLabel="Simpan Dokumen" pending={act.isPending}

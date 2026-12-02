@@ -8,7 +8,7 @@ import type { Deps } from './context';
 export async function runReminders(d: Deps, now = new Date()) {
   return d.uow.run(async (r) => {
     const tasks = await r.tasks.dueSoon();
-    const leaders = await r.users.activeIdsByRole(['pimpinan']);
+    const leaders = await r.users.activeIdsByPermission(['masuk.putuskan']);
     for (const t of tasks) {
       const diff = daysFromToday(t.deadline, now);
       const link = `/tugas/${t.id}`;

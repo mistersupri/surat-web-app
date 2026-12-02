@@ -17,18 +17,18 @@ import { Async, Empty } from '@/components/app/states';
 import { useAction } from '@/components/app/use-action';
 import { useListState } from '@/components/app/use-list-state';
 import { useUser } from '@/components/app/user-context';
-import { ROLE_INFO, ROLE_LABEL, ROLES, type Role } from '@/domain/roles';
+import { cn } from '@/lib/utils';
 import { DeleteDialog } from '@/components/app/delete-dialog';
 import { useUnits } from '@/features/letters-in/api';
+import { useRoles } from './roles-api';
 import { api, qs } from '@/lib/api-client';
 
-interface UserRow { id: number; username: string; nama: string; nip: string | null; pangkat: string | null; jabatan: string | null; email: string | null; role: Role; unit_id: number | null; unit_nama: string | null; aktif: boolean }
+interface UserRow { id: number; username: string; nama: string; nip: string | null; pangkat: string | null; jabatan: string | null; email: string | null; roles: { id: number; kode: string; nama: string }[]; unit_id: number | null; unit_nama: string | null; aktif: boolean }
 interface UserPage { items: UserRow[]; total: number; page: number; pageSize: number }
 type View = 'aktif' | 'nonaktif' | 'semua';
 
-const ROLE_DESC: Record<Role, string> = Object.fromEntries(ROLES.map((r) => [r, ROLE_INFO[r].ringkas])) as Record<Role, string>;
-
-const KEYS = ['users', 'user-options'];
+const KEYS = ['users', 'user-options', 'peran'];
+const roleNames = (u: UserRow) => u.roles.map((r) => r.nama).join(', ') || 'Tanpa peran';
 
 export function UsersPage() {
   const me = useUser();
@@ -49,7 +49,7 @@ export function UsersPage() {
   return (
     <Page wide>
       <PageHeader title="Pengguna" intro="Orang yang dapat masuk ke aplikasi ini, beserta perannya.">
-        <ImportButton path="/users/impor" title="Impor pengguna dari Excel" desc="Peran ditulis dengan kodenya (superadmin, tu, penaklik, pimpinan, sekretaris, pejabat, pelaksana, viewer) atau namanya. Kode unit harus sudah ada." keys={KEYS} />
+        <ImportButton path="/users/impor" title="Impor pengguna dari Excel" desc="Peran ditulis dengan kode atau namanya (lihat menu Peran); beberapa peran dipisah koma. Kode unit harus sudah ada." keys={KEYS} />
         <ExportMenu path="/users" params={params} />
         <Button onClick={() => setEdit('baru')}><PlusIcon aria-hidden /> Tambah Pengguna</Button>
       </PageHeader>
@@ -80,9 +80,9 @@ export function UsersPage() {
                       <TableCell>
                         <span className="block font-semibold">{u.nama}{u.id === me.id && <span className="font-normal text-muted-foreground"> (Anda)</span>}</span>
                         <span className="block text-muted-foreground">{u.username}{u.jabatan ? ` · ${u.jabatan}` : ''}</span>
-                        <span className="block text-muted-foreground md:hidden">{ROLE_LABEL[u.role]}</span>
+                        <span className="block text-muted-foreground md:hidden">{roleNames(u)}</span>
                       </TableCell>
-                      <TableCell className="hidden md:table-cell">{ROLE_LABEL[u.role]}</TableCell>
+                      <TableCell className="hidden md:table-cell"><span className="flex flex-wrap gap-1">{u.roles.length ? u.roles.map((r) => <Badge key={r.id} tone="neutral">{r.nama}</Badge>) : <Badge tone="warn">Tanpa peran</Badge>}</span></TableCell>
                       <TableCell className="hidden lg:table-cell">{u.unit_nama || '-'}</TableCell>
                       <TableCell className="hidden sm:table-cell">{u.aktif ? <Badge tone="ok">Aktif</Badge> : <Badge tone="late">Dinonaktifkan</Badge>}</TableCell>
                       <TableCell className="text-right">
@@ -132,13 +132,15 @@ function UserDialog({ user, onClose }: { user: UserRow | null; onClose: () => vo
   const units = useUnits();
   const [v, setV] = useState({
     nama: user?.nama || '', username: user?.username || '', nip: user?.nip || '', pangkat: user?.pangkat || '', jabatan: user?.jabatan || '',
-    email: user?.email || '', role: (user?.role || 'pelaksana') as Role, unit_id: user?.unit_id ? String(user.unit_id) : '', aktif: user?.aktif ?? true, password: '',
+    email: user?.email || '', unit_id: user?.unit_id ? String(user.unit_id) : '', aktif: user?.aktif ?? true, password: '',
   });
   const [err, setErr] = useState<string | null>(null);
+  const roles = useRoles();
+  const [roleIds, setRoleIds] = useState<number[]>(user?.roles.map((r) => r.id) ?? []);
   const self = user?.id === me.id;
   const save = useAction(
     () => {
-      const body = { ...v, unit_id: v.unit_id ? Number(v.unit_id) : null, password: v.password || undefined };
+      const body = { ...v, role_ids: roleIds, unit_id: v.unit_id ? Number(v.unit_id) : null, password: v.password || undefined };
       return user ? api.put(`/users/${user.id}`, body) : api.post('/users', body);
     },
     { success: user ? 'Data pengguna sudah disimpan.' : 'Pengguna baru sudah ditambahkan. Beri tahu nama pengguna dan kata sandi awalnya.', keys: KEYS, onDone: onClose },
@@ -147,6 +149,7 @@ function UserDialog({ user, onClose }: { user: UserRow | null; onClose: () => vo
   const confirm = () => {
     if (!v.nama.trim()) return setErr('Nama wajib diisi.');
     if (!user && !v.username.trim()) return setErr('Nama pengguna wajib diisi.');
+    if (!roleIds.length) return setErr('Pilih minimal satu peran.');
     if (!user && v.password.length < 8) return setErr('Kata sandi awal minimal 8 huruf atau angka.');
     if (user && v.password && v.password.length < 8) return setErr('Kata sandi baru minimal 8 huruf atau angka.');
     setErr(null);
@@ -158,9 +161,16 @@ function UserDialog({ user, onClose }: { user: UserRow | null; onClose: () => vo
       <div className="flex flex-col gap-5">
         <Field label="Nama lengkap" required>{(p) => <Input {...p} value={v.nama} onChange={put('nama')} />}</Field>
         {!user && <Field label="Nama pengguna" required hint="Dipakai untuk masuk. Huruf kecil tanpa spasi, misalnya budi.santoso.">{(p) => <Input {...p} value={v.username} autoCapitalize="none" onChange={put('username')} />}</Field>}
-        <Field label="Peran" required hint={ROLE_DESC[v.role]}>
-          {(p) => <NativeSelect {...p} value={v.role} disabled={self} onChange={put('role') as never}>{ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</NativeSelect>}
-        </Field>
+        <fieldset className="flex min-w-0 flex-col gap-1.5">
+          <legend className="mb-1 text-sm font-semibold">Peran <span className="font-normal text-muted-foreground">(wajib, boleh lebih dari satu)</span></legend>
+          {roles.isPending ? <p className="text-sm text-muted-foreground">Memuat daftar peran…</p> : roles.data?.peran.map((r) => (
+            <label key={r.id} className={cn('flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm transition-colors duration-150 hover:bg-muted sm:min-h-10', roleIds.includes(r.id) && 'border-primary bg-primary-soft')}>
+              <Checkbox className="mt-0.5" checked={roleIds.includes(r.id)} onCheckedChange={() => setRoleIds((c) => (c.includes(r.id) ? c.filter((x) => x !== r.id) : [...c, r.id]))} />
+              <span className="flex min-w-0 flex-col"><span className="font-semibold">{r.nama}</span>{r.ringkas && <span className="text-muted-foreground">{r.ringkas}</span>}</span>
+            </label>
+          ))}
+          <p className="text-sm text-muted-foreground">Izin dari semua peran yang dicentang digabung. Atur isi tiap peran di menu Peran.</p>
+        </fieldset>
         <Field label="Unit kerja">
           {(p) => <NativeSelect {...p} value={v.unit_id} onChange={put('unit_id') as never}><option value="">Tanpa unit</option>{units.data?.filter((u) => u.aktif && u.internal).map((u) => <option key={u.id} value={u.id}>{u.nama}</option>)}</NativeSelect>}
         </Field>
@@ -177,7 +187,7 @@ function UserDialog({ user, onClose }: { user: UserRow | null; onClose: () => vo
             Akun aktif (hilangkan centang untuk melarang orang ini masuk)
           </label>
         )}
-        {self && <p className="text-muted-foreground">Ini akun Anda sendiri, jadi peran dan status aktifnya tidak dapat diubah di sini.</p>}
+        {self && <p className="text-muted-foreground">Ini akun Anda sendiri: status aktifnya tidak dapat diubah, dan peran yang memberi izin admin tidak dapat dilepas.</p>}
       </div>
     </ActionDialog>
   );

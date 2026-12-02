@@ -23,15 +23,15 @@ interface Todo {
 /** Daftar pekerjaan yang menunggu pengguna ini, dari yang paling mendesak. Setiap baris tepat satu tombol. */
 function todos(d: DashboardData, user: PublicUser, act: { accept: (id: number) => void; forward: (id: number) => void }): Todo[] {
   const out: Todo[] = [];
-  const leader = ['pimpinan', 'superadmin'].includes(user.role);
+  const leader = can.approve(user);
   if (leader) {
     for (const t of d.tugas_perhatian || []) if (t.terlambat) out.push({ key: `tl${t.id}`, kind: 'Tugas terlambat', tone: 'late', title: t.judul, no: t.no_agenda, meta: `Dikerjakan ${t.pic_nama}. Batas waktu ${fmtDate(t.deadline)}.`, href: `/tugas/${t.id}`, button: 'Lihat' });
     for (const l of d.perlu_disposisi || []) out.push({ key: `d${l.id}`, kind: 'Menunggu disposisi Anda', tone: 'warn', title: l.perihal, no: l.no_agenda, meta: `Dari ${l.asal}. Diterima ${fmtDate(l.tgl_diterima)}. Sifat ${l.sifat.toLowerCase()}.`, href: `/surat-masuk/${l.id}`, button: 'Disposisikan' });
   }
-  if (['tu', 'superadmin'].includes(user.role)) {
+  if (can.manageIn(user)) {
     for (const l of d.antrian_tu || []) out.push({ key: `t${l.id}`, kind: 'Belum diajukan untuk ditinjau', tone: 'info', title: l.perihal, no: l.no_agenda, meta: `Dari ${l.asal}. Diterima ${fmtDate(l.tgl_diterima)}.`, href: `/surat-masuk/${l.id}`, button: 'Ajukan', run: () => act.forward(l.id) });
   }
-  if (['penaklik', 'superadmin'].includes(user.role)) {
+  if (can.tinjau(user)) {
     for (const l of d.antrian_tinjau || []) out.push({ key: `r${l.arah}${l.id}`, kind: l.arah === 'masuk' ? 'Surat masuk menunggu tinjauan Anda' : 'Surat keluar menunggu pemeriksaan Anda', tone: 'warn', title: l.perihal, no: l.no_agenda, meta: `${l.arah === 'masuk' ? 'Dari' : 'Kepada'} ${l.pihak}. ${fmtDate(l.tanggal)}.`, href: l.arah === 'masuk' ? `/surat-masuk/${l.id}` : `/surat-keluar/${l.id}`, button: 'Periksa' });
   }
   for (const x of d.disposisi_baru || []) out.push({ key: `db${x.id}`, kind: 'Disposisi baru untuk Anda', tone: 'warn', title: x.perihal, no: x.no_agenda, meta: `Dari ${x.dari}: "${x.instruksi}". Batas waktu ${fmtDate(x.deadline)}.`, href: `/surat-masuk/${x.letter_in_id}`, button: 'Terima', run: () => act.accept(x.id) });
@@ -133,7 +133,7 @@ export function HomePage() {
                   {can.work(user) ? <TodoList d={d} /> : <Section title="Pemantauan"><Empty title="Anda masuk sebagai pemantau" text="Buka Surat Masuk atau Surat Keluar untuk melihat daftar surat." /></Section>}
                 </div>
                 <aside className="flex flex-col gap-6">
-                  {['tu', 'superadmin', 'penaklik', 'sekretaris', 'pimpinan', 'pejabat'].includes(user.role) && (
+                  {can.work(user) && can.report(user) && (
                     <Section title="Surat keluar">
                       <Panel className="divide-y divide-line">
                         <MiniStat href="/surat-keluar?tampil=proses" n={d.keluar.dalam_proses} label="Dalam proses" />

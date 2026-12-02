@@ -3,7 +3,7 @@ import {
   DEFAULT_NUMBERING, formatNomor, letterOutAbilities, canEditOut, isOwnerOut, OUT_DONE, outAgenda, STATUS_OUT,
   type LetterOut, type NumberingConfig, type StatusOut,
 } from '@/domain/letter-out';
-import { can, is } from '@/domain/roles';
+import { can } from '@/domain/roles';
 import { dateStr, int, oneOf, str, today } from '@/domain/validation';
 import { auditFor, runBulk, type Ctx, type Deps } from './context';
 import { klasifikasiValue, refValue } from './reference';
@@ -96,7 +96,7 @@ const notifyOut = async (r: Repos, ctx: Ctx, lo: Pick<LetterOut, 'id' | 'no_agen
 const pejabatOf = async (r: Repos, creatorId: number) => {
   const unit = await r.users.unitId(creatorId);
   const heads = unit ? await r.users.unitRecipients(unit) : [];
-  return heads.length ? heads : r.users.activeIdsByRole(['pejabat', 'pimpinan']);
+  return heads.length ? heads : r.users.activeIdsByPermission(['keluar.paraf']);
 };
 
 /**
@@ -127,7 +127,7 @@ export async function create(d: Deps, ctx: Ctx, b: Body, files: IncomingFile[] =
         ? `Surat keluar yang sudah ditandatangani dicatat (${no_agenda}, nomor ${nomor})`
         : `Surat keluar diunggah dan dicatat (${no_agenda}${nomor ? `, nomor ${nomor}` : ''})${files.length ? ` dengan ${files.length} berkas draf` : ''}. Menunggu pemeriksaan penaklik`,
     });
-    if (!sudahTtd) await notifyOut(r, ctx, { id: lo.id, no_agenda, perihal: rec.perihal }, await r.users.activeIdsByRole(['penaklik']), 'Surat keluar menunggu pemeriksaan Anda');
+    if (!sudahTtd) await notifyOut(r, ctx, { id: lo.id, no_agenda, perihal: rec.perihal }, await r.users.activeIdsByPermission(['surat.tinjau']), 'Surat keluar menunggu pemeriksaan Anda');
     if (letterInId) await recomputeStatus(r, letterInId);
     await auditFor(r, ctx, 'SURAT_KELUAR_DICATAT', 'letter_out', lo.id, { no_agenda, nomor, letter_in: letterInId, berkas: files.length, sudah_ttd: sudahTtd });
     return { id: lo.id, no_agenda, nomor_surat: nomor };
@@ -159,7 +159,7 @@ export async function update(d: Deps, ctx: Ctx, id: number, b: Body, files: Inco
       const toPenaklik = lo.status === 'REVISI_PENAKLIK';
       await r.lettersOut.setStatus(id, toPenaklik ? 'DICATAT' : 'PEMERIKSAAN_PEJABAT');
       await r.journal.event({ letterInId: lo.letter_in_id, letterOutId: id, userId: ctx.actor.id, tipe: 'diajukan', teks: `Revisi diajukan kembali kepada ${toPenaklik ? 'penaklik' : 'pejabat'}` });
-      await notifyOut(r, ctx, lo, toPenaklik ? await r.users.activeIdsByRole(['penaklik']) : await pejabatOf(r, lo.created_by), 'Revisi surat keluar menunggu pemeriksaan Anda');
+      await notifyOut(r, ctx, lo, toPenaklik ? await r.users.activeIdsByPermission(['surat.tinjau']) : await pejabatOf(r, lo.created_by), 'Revisi surat keluar menunggu pemeriksaan Anda');
     }
     await auditFor(r, ctx, 'SURAT_KELUAR_DIUBAH', 'letter_out', id, { nomor, berkas: files.length, ajukan });
   });
@@ -170,7 +170,7 @@ export async function update(d: Deps, ctx: Ctx, id: number, b: Body, files: Inco
 export async function detail(d: Deps, ctx: Ctx, id: number) {
   const r = d.uow.read;
   const lo = await loadLetterOut(r, ctx.actor, id);
-  const hideFiles = is(ctx.actor, 'viewer') && !OUT_DONE.includes(lo.status);
+  const hideFiles = !can.openFiles(ctx.actor) && !OUT_DONE.includes(lo.status);
   const [creator, signer, approvals, attachments, asal] = await Promise.all([
     r.users.name(lo.created_by),
     lo.penandatangan_id ? r.users.signer(lo.penandatangan_id) : Promise.resolve(null),
@@ -259,7 +259,7 @@ export async function initial(d: Deps, ctx: Ctx, id: number, b: Body, files: Inc
       await r.lettersOut.setStatus(id, 'MENUNGGU_TTD');
       await r.lettersOut.addApproval(id, ctx.actor.id, 'PARAF', catatan);
       await r.journal.event({ letterInId: lo.letter_in_id, letterOutId: id, userId: ctx.actor.id, tipe: 'periksa', teks: `Surat diparaf pejabat${catatan ? `: ${catatan}` : ''}. Surat fisik diserahkan kepada sekretaris pimpinan untuk ditandatangani` });
-      await notifyOut(r, ctx, lo, [...(await r.users.activeIdsByRole(['sekretaris', 'tu'])), lo.created_by], 'Surat keluar siap ditandatangani kepala instansi');
+      await notifyOut(r, ctx, lo, [...(await r.users.activeIdsByPermission(['keluar.ttd'])), lo.created_by], 'Surat keluar siap ditandatangani kepala instansi');
     } else {
       await r.lettersOut.setStatus(id, 'REVISI_PEJABAT');
       await r.lettersOut.addApproval(id, ctx.actor.id, 'PEJABAT_REVISI', catatan);
@@ -335,7 +335,7 @@ export async function cancel(d: Deps, ctx: Ctx, id: number, b: Body) {
 
 export async function comment(d: Deps, ctx: Ctx, id: number, b: Body) {
   const teks = str(b.teks, 'Komentar', { max: 2000 });
-  if (is(ctx.actor, 'viewer')) throw forbidden();
+  if (!can.work(ctx.actor)) throw forbidden();
   await d.uow.run(async (r) => {
     const lo: LetterOut = await loadLetterOut(r, ctx.actor, id);
     await r.journal.event({ letterInId: lo.letter_in_id, letterOutId: id, userId: ctx.actor.id, tipe: 'komentar', teks });

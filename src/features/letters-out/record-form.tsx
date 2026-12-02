@@ -20,6 +20,7 @@ import { useRefValues } from '@/features/reference/api';
 import { InstansiUnitFields, KlasifikasiField } from '@/features/reference/pickers';
 import { useUserOptions, type UserOption } from '@/features/letters-in/api';
 import { api } from '@/lib/api-client';
+import { can } from '@/domain/roles';
 
 export type NomorMode = 'manual' | 'otomatis' | 'nanti' | 'tetap';
 export interface RecordValues {
@@ -67,7 +68,7 @@ export function RecordForm({ initial, existingNomor, withFiles, allowSudahTtd, f
   const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
   const sifatList = useRefValues('sifat', SIFAT);
   const users = useUserOptions();
-  const signers = useMemo(() => (users.data || []).filter((u) => ['pimpinan', 'pejabat', 'superadmin'].includes(u.role)), [users.data]);
+  const signers = useMemo(() => (users.data || []).filter((u) => can.signer(u)), [users.data]);
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<{ penomoran?: { format: string; kode_default: string } }>('/settings'), staleTime: 300_000 });
   const pola = settings.data?.penomoran;
   const set = (k: keyof RecordValues) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));

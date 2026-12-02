@@ -22,6 +22,7 @@ import { api } from '@/lib/api-client';
 import { fmtDate, fmtDateTime } from '@/lib/format';
 import { useUserOptions } from '@/features/letters-in/api';
 import { useTask, type TaskDetail } from './api';
+import { can } from '@/domain/roles';
 
 const KEYS = ['task', 'tasks', 'dashboard', 'letter', 'timeline'];
 
@@ -84,7 +85,7 @@ function EditDialog({ d, open, onOpenChange }: { d: TaskDetail; open: boolean; o
   return (
     <ActionDialog open={open} onOpenChange={onOpenChange} title="Ubah tugas" confirmLabel="Simpan Perubahan" pending={act.isPending} onConfirm={() => act.mutate()}>
       <Field label="Judul tugas" required>{(p) => <Input {...p} value={f.judul} onChange={(e) => setF({ ...f, judul: e.target.value })} />}</Field>
-      <Field label="Siapa yang mengerjakan" required>{(p) => <Combobox {...p} value={String(f.pic_user_id ?? '')} onChange={(x) => setF({ ...f, pic_user_id: x })} searchPlaceholder="Cari nama…" options={(users.data || []).filter((u) => u.role !== 'viewer').map((u) => ({ value: String(u.id), label: u.nama, description: u.unit_nama || undefined }))} />}</Field>
+      <Field label="Siapa yang mengerjakan" required>{(p) => <Combobox {...p} value={String(f.pic_user_id ?? '')} onChange={(x) => setF({ ...f, pic_user_id: x })} searchPlaceholder="Cari nama…" options={(users.data || []).filter((u) => can.work(u)).map((u) => ({ value: String(u.id), label: u.nama, description: u.unit_nama || undefined }))} />}</Field>
       <Field label="Harus selesai paling lambat" required>{(p) => <Input {...p} type="date" value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} />}</Field>
       <Field label="Seberapa mendesak" required>{(p) => <NativeSelect {...p} value={f.prioritas} onChange={(e) => setF({ ...f, prioritas: e.target.value })}>{PRIORITAS.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
       <Field label="Penjelasan">{(p) => <Textarea {...p} value={f.deskripsi} onChange={(e) => setF({ ...f, deskripsi: e.target.value })} />}</Field>

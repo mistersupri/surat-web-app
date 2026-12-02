@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import { DEFAULT_ROLES } from '@/domain/permissions';
 import { newTrackCode } from '@/domain/tracking';
 
 /** Skema database. Idempoten: aman dijalankan setiap kali aplikasi menyala. */
@@ -337,8 +338,26 @@ ALTER TABLE attachments ADD COLUMN IF NOT EXISTS drive_file_id TEXT;
 CREATE INDEX IF NOT EXISTS attachments_drive_pending_idx ON attachments(id) WHERE drive_file_id IS NULL;
 
 -- Peran Penaklik dan Sekretaris Pimpinan.
+-- Peran kini kumpulan izin yang dapat diubah, dan satu pengguna boleh memegang beberapa peran.
+-- Kolom users.role tinggal catatan lama (dipakai sekali untuk memindahkan data ke user_roles).
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
-ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('superadmin','tu','penaklik','pimpinan','sekretaris','pejabat','pelaksana','viewer'));
+ALTER TABLE users ALTER COLUMN role DROP NOT NULL;
+CREATE TABLE IF NOT EXISTS roles (
+  id SERIAL PRIMARY KEY,
+  kode TEXT NOT NULL UNIQUE,
+  nama TEXT NOT NULL,
+  ringkas TEXT NOT NULL DEFAULT '',
+  izin TEXT[] NOT NULL DEFAULT '{}',
+  terkunci BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS roles_nama_uq ON roles (lower(nama));
+CREATE TABLE IF NOT EXISTS user_roles (
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role_id INT NOT NULL REFERENCES roles(id) ON DELETE RESTRICT,
+  PRIMARY KEY (user_id, role_id)
+);
+CREATE INDEX IF NOT EXISTS user_roles_role_idx ON user_roles(role_id);
 
 -- Soft delete: surat yang dihapus pindah ke tempat sampah (dapat dipulihkan), baru hilang saat dihapus permanen.
 ALTER TABLE letters_in ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
@@ -387,6 +406,22 @@ UPDATE template_versions SET fields = (
 ) WHERE catatan = 'Template bawaan' AND fields @? '$[*] ? (@.type == "textarea" && @.name like_regex "^(isi|uraian)")';
 `;
 
+/**
+ * Peran bawaan (hanya yang belum ada, jadi perubahan admin tidak ditimpa) dan pemindahan users.role lama ke user_roles
+ * untuk pengguna yang belum punya peran. Aman dijalankan berulang, juga sesudah memulihkan cadangan lama.
+ */
+export async function seedRoles(db: { query: Pool['query'] }) {
+  for (const r of DEFAULT_ROLES) {
+    await db.query('INSERT INTO roles(kode,nama,ringkas,izin,terkunci) VALUES($1,$2,$3,$4,$5) ON CONFLICT (kode) DO NOTHING', [r.kode, r.nama, r.ringkas, r.izin, Boolean(r.terkunci)]);
+  }
+  await db.query(`INSERT INTO user_roles(user_id, role_id)
+                  SELECT u.id, r.id FROM users u JOIN roles r ON r.kode = u.role
+                   WHERE u.role IS NOT NULL AND NOT EXISTS (SELECT 1 FROM user_roles x WHERE x.user_id = u.id)
+                  ON CONFLICT DO NOTHING`);
+  // Sudah dipindahkan: kolom lama dikosongkan agar peran yang kelak dicabut admin tidak dikembalikan saat menyala ulang.
+  await db.query('UPDATE users SET role = NULL WHERE role IS NOT NULL');
+}
+
 /** Buat tabel, terapkan migrasi kecil, dan beri kode pelacakan untuk surat lama yang belum punya. */
 export async function migrate(pool: Pool) {
   // Satu kunci advisory: bila beberapa proses menyala bersamaan, hanya satu yang menjalankan migrasi.
@@ -395,6 +430,7 @@ export async function migrate(pool: Pool) {
     await client.query('SELECT pg_advisory_lock(727001)');
     await client.query(SCHEMA);
     await client.query(MIGRATIONS);
+    await seedRoles(client);
     const rows = (await client.query<{ id: number; sifat: string }>('SELECT id, sifat FROM letters_in WHERE track_code IS NULL')).rows;
     for (const r of rows) await client.query('UPDATE letters_in SET track_code=$1, track_enabled=$2 WHERE id=$3', [newTrackCode(), r.sifat !== 'Rahasia', r.id]);
   } finally {

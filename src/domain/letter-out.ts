@@ -1,5 +1,5 @@
 import type { Actor } from './roles';
-import { can, is } from './roles';
+import { can } from './roles';
 import { RICH_MAX, richIsEmpty } from './rich-text';
 
 /**
@@ -109,7 +109,7 @@ export interface LetterOut {
   batal_alasan: string | null;
 }
 
-const owner = (user: Actor, lo: Pick<LetterOut, 'created_by'>) => lo.created_by === user.id || is(user, 'superadmin', 'tu');
+const owner = (user: Actor, lo: Pick<LetterOut, 'created_by'>) => lo.created_by === user.id || can.manageOut(user);
 
 /** Data surat dapat diubah saat revisi (oleh pembuat), dan saat menunggu tanda tangan (nomor dan tanggal, oleh sekretaris atau TU). */
 export const canEditOut = (user: Actor, lo: Pick<LetterOut, 'status' | 'created_by'>) =>
@@ -128,9 +128,9 @@ export function letterOutAbilities(user: Actor, lo: Pick<LetterOut, 'status' | '
     ttd: lo.status === 'MENUNGGU_TTD' && can.ttd(user),
     kirim: lo.status === 'SELESAI' && mine,
     batal: live && !final && mine,
-    hapus: is(user, 'superadmin') || (mine && ['DICATAT', 'DIBATALKAN'].includes(lo.status)),
-    komentar: !is(user, 'viewer'),
-    unggah: !is(user, 'viewer') && live && (mine || can.writeOut(user) || can.paraf(user) || can.ttd(user)),
+    hapus: can.admin(user) || (mine && ['DICATAT', 'DIBATALKAN'].includes(lo.status)),
+    komentar: can.work(user),
+    unggah: can.work(user) && live && (mine || can.writeOut(user) || can.paraf(user) || can.ttd(user)),
     /** Jenis dokumen yang boleh diunggah pengguna ini pada status ini. */
     kategori: [
       ...((!final && (mine || can.writeOut(user))) ? ['DRAF', 'PENDUKUNG'] : []),

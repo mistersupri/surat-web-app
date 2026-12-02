@@ -1,6 +1,7 @@
 import { STATUS_IN, type StatusIn } from '@/domain/letter-in';
 import { STATUS_OUT, type StatusOut } from '@/domain/letter-out';
 import type { InsightQueries, ReportQueries, ReportTable } from '@/server/application/ports';
+import { has } from '@/domain/roles';
 import type { Db } from '../db/client';
 import { like, pageParams, visibleLettersIn, visibleLettersOut, Where } from '../db/visibility';
 
@@ -88,7 +89,7 @@ export const insightQueries = (db: Db): InsightQueries => ({
     `SELECT d.id,d.letter_in_id,d.instruksi,d.deadline,d.prioritas,li.no_agenda,li.perihal,fu.nama AS dari
        FROM dispositions d JOIN letters_in li ON li.id=d.letter_in_id JOIN users fu ON fu.id=d.from_user_id
       WHERE d.status='BARU' AND (d.to_user_id=$1 OR (d.to_unit_id=$2 AND $3::boolean)) ORDER BY d.deadline NULLS LAST LIMIT 12`,
-    [actor.id, actor.unit_id ?? 0, actor.role === 'pejabat'],
+    [actor.id, actor.unit_id ?? 0, has(actor, 'unit.kepala')],
   ) as never,
   myNearestTasks: (userId) => db.all(
     `SELECT t.id,t.judul,t.deadline,t.status,t.progress,t.prioritas,li.no_agenda,li.perihal FROM tasks t JOIN letters_in li ON li.id=t.letter_in_id

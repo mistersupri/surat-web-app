@@ -1,5 +1,5 @@
 import type { Actor } from './roles';
-import { is } from './roles';
+import { can } from './roles';
 import { slaIndicator } from './sla';
 
 export const TASK_STATUS = {
@@ -34,7 +34,7 @@ export interface Task {
 }
 
 export const isClosed = (t: Pick<Task, 'status'>) => CLOSED_TASK.includes(t.status);
-export const isAssigner = (user: Actor, t: Pick<Task, 'assigner_id'>) => t.assigner_id === user.id || is(user, 'superadmin', 'pimpinan');
+export const isAssigner = (user: Actor, t: Pick<Task, 'assigner_id'>) => t.assigner_id === user.id || can.approve(user);
 
 export const taskSla = (t: Pick<Task, 'deadline' | 'status'>) => slaIndicator(t.deadline, new Date(), isClosed(t));
 

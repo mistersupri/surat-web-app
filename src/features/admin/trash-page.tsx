@@ -16,6 +16,7 @@ import { STATUS_IN } from '@/domain/letter-in';
 import { STATUS_OUT } from '@/domain/letter-out';
 import { api } from '@/lib/api-client';
 import { fmtDateTime } from '@/lib/format';
+import { can } from '@/domain/roles';
 
 interface TrashRow { arah: 'masuk' | 'keluar'; id: number; no_agenda: string; nomor: string | null; perihal: string; pihak: string; status: string; deleted_at: string; deleted_by_nama: string | null; delete_reason: string | null; dokumen: number }
 const KEYS = ['sampah', 'letters-in', 'letters-out', 'arsip', 'dashboard'];
@@ -80,7 +81,7 @@ export function TrashPage() {
       </Panel>
       <BulkBar sel={sel}>
         <Button size="sm" onClick={() => setConfirm('pulih')}>Pulihkan</Button>
-        {me.role === 'superadmin' && <Button size="sm" variant="destructive" onClick={() => setConfirm('permanen')}>Hapus permanen</Button>}
+        {can.admin(me) && <Button size="sm" variant="destructive" onClick={() => setConfirm('permanen')}>Hapus permanen</Button>}
       </BulkBar>
       {confirm && (
         <ActionDialog open onOpenChange={(o) => !o && setConfirm(null)} danger={confirm === 'permanen'} title={confirm === 'pulih' ? `Pulihkan ${sel.count} surat?` : `Hapus permanen ${sel.count} surat?`}

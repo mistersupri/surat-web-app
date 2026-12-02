@@ -4,7 +4,7 @@ import { executor, transaction, type Db } from './client';
 import { attachmentsRepo, confirmationsRepo, dispositionsRepo, lettersInRepo, tasksRepo } from '../repositories/letters-in';
 import { lettersOutRepo, templatesRepo } from '../repositories/letters-out';
 import { journalRepo } from '../repositories/journal';
-import { sessionsRepo, settingsRepo, unitsRepo, usersRepo } from '../repositories/people';
+import { rolesRepo, sessionsRepo, settingsRepo, unitsRepo, usersRepo } from '../repositories/people';
 import { dispositionQueries, letterOutQueries, lettersInQueries, taskQueries } from '../queries/lists';
 import { insightQueries, reportQueries } from '../queries/insight';
 import { instansiRepo, klasifikasiRepo, refsRepo } from '../repositories/reference';
@@ -15,6 +15,7 @@ import { berkasRepo } from '../repositories/berkas';
 export function createRepos(db: Db): Repos {
   return {
     users: usersRepo(db),
+    roles: rolesRepo(db),
     sessions: sessionsRepo(db),
     units: unitsRepo(db),
     settings: settingsRepo(db),

@@ -163,7 +163,7 @@ function Detail({ d }: { d: LetterInDetail }) {
 
           <Section title={`Dokumen (${d.attachments.length})`} id="dokumen"
             action={can.upload ? <Button size="sm" variant="outline" onClick={() => open('upload')}>Tambah dokumen</Button> : undefined}>
-            {user.role === 'viewer' ? <p className="text-sm text-muted-foreground">Peran Pemantau tidak dapat membuka dokumen surat.</p> : <FileList files={d.attachments} />}
+            {!roleCan.openFiles(user) ? <p className="text-sm text-muted-foreground">Peran Anda tidak dapat membuka dokumen surat.</p> : <FileList files={d.attachments} />}
           </Section>
 
           <Section title="Balasan dan kabar ke pengirim" id="balasan">

@@ -39,7 +39,7 @@ export async function ensureBaseData(d: Deps, opts: { production: boolean; seedP
       for (const u of USERS) {
         await r.users.insert({
           username: u.username, nama: u.nama, nip: 'nip' in u ? u.nip : null, pangkat: 'pangkat' in u ? u.pangkat : null,
-          jabatan: u.jabatan, email: null, role: u.role, unit_id: await r.units.idByCode(u.unit), password_hash: hash,
+          jabatan: u.jabatan, email: null, role_ids: [(await r.roles.idByKode(u.role))!], unit_id: await r.units.idByCode(u.unit), password_hash: hash,
         });
       }
       console.info(`Akun awal dibuat (${USERS.map((u) => u.username).join(', ')}). Kata sandi awal: ${pw}. Segera ganti.${generated ? ' (dibuat acak, catat sekarang, tidak ditampilkan lagi)' : ''}`);

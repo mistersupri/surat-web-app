@@ -28,7 +28,7 @@ export function GeneratorPage() {
   const detail = useTemplate(tplId || null);
   const src = useLetterIn(dari || '', Boolean(dari));
   const users = useUserOptions();
-  const signers = useMemo(() => (users.data || []).filter((u) => ['pimpinan', 'pejabat', 'superadmin'].includes(u.role)), [users.data]);
+  const signers = useMemo(() => (users.data || []).filter((u) => can.signer(u)), [users.data]);
   const active = detail.data?.versions.find((v) => v.aktif);
   const l = dari ? src.data?.letter : undefined;
   const initial: LetterValues = {
@@ -38,7 +38,7 @@ export function GeneratorPage() {
     tgl_surat: todayIso(),
     nomor_urut: '', kode_klasifikasi: detail.data?.template.kode_klasifikasi || l?.kode_klasifikasi || '',
     sifat: 'Biasa', lampiran: '',
-    penandatangan_id: signers.find((u) => u.role === 'pimpinan')?.id || null,
+    penandatangan_id: signers.find((u) => can.approve(u))?.id || null,
     fields: l ? { alamat_penerima: l.alamat || '', dasar_surat: `surat ${l.asal} nomor ${l.no_surat} tanggal ${fmtDate(l.tgl_surat)} perihal ${l.perihal}` } : ({} as Record<string, string>),
     lampiran_judul: '', lampiran_isi: '',
   };

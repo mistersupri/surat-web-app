@@ -1,40 +1,43 @@
-import { SEES_ALL_IN, SEES_ALL_OUT } from '@/domain/roles';
-import type { Role } from '@/domain/roles';
+import { has, type Permission } from '@/domain/roles';
 
 /**
  * Terjemahan kebijakan "siapa boleh melihat surat apa" ke potongan WHERE.
  * Placeholder dimulai dari $offset+1 agar dapat digabung dengan parameter lain.
  */
-export interface Viewer { id: number; role: Role; unit_id: number | null }
+export interface Viewer { id: number; permissions: readonly Permission[]; unit_id: number | null }
 export interface Fragment { sql: string; params: unknown[] }
 
 export function visibleLettersIn(user: Viewer, alias = 'li', offset = 0): Fragment {
   const a = alias;
   // Surat di tempat sampah (deleted_at terisi) tidak pernah tampil di daftar, pencarian, arsip, atau laporan.
   const live = `${a}.deleted_at IS NULL`;
-  if (SEES_ALL_IN.includes(user.role)) return { sql: live, params: [] };
-  if (user.role === 'viewer') return { sql: `${live} AND ${a}.sifat <> 'Rahasia'`, params: [] };
+  if (has(user, 'surat.lihat_semua')) return { sql: live, params: [] };
   const uid = `$${offset + 1}`;
   const unit = `$${offset + 2}`;
-  const unitClause = user.role === 'pejabat' ? `OR d.to_unit_id = ${unit}` : '';
+  const head = has(user, 'unit.kepala');
+  const unitClause = head ? `OR d.to_unit_id = ${unit}` : '';
+  // Pemantau (izin terbatas) juga melihat semua surat yang tidak rahasia, di samping surat yang terkait dengannya.
+  const limited = has(user, 'surat.lihat_terbatas') ? `OR ${a}.sifat <> 'Rahasia'` : '';
   return {
     sql: `(${live} AND (${a}.created_by = ${uid}
       OR EXISTS (SELECT 1 FROM dispositions d WHERE d.letter_in_id=${a}.id AND (d.to_user_id=${uid} OR d.from_user_id=${uid} ${unitClause}))
       OR EXISTS (SELECT 1 FROM tasks t WHERE t.letter_in_id=${a}.id AND (t.pic_user_id=${uid} OR t.assigner_id=${uid}))
-      OR EXISTS (SELECT 1 FROM letters_out lo WHERE lo.letter_in_id=${a}.id AND lo.deleted_at IS NULL AND lo.created_by=${uid})))`,
-    params: user.role === 'pejabat' ? [user.id, user.unit_id ?? 0] : [user.id],
+      OR EXISTS (SELECT 1 FROM letters_out lo WHERE lo.letter_in_id=${a}.id AND lo.deleted_at IS NULL AND lo.created_by=${uid})
+      ${limited}))`,
+    params: head ? [user.id, user.unit_id ?? 0] : [user.id],
   };
 }
 
 export function visibleLettersOut(user: Viewer, alias = 'lo', offset = 0): Fragment {
   const a = alias;
   const live = `${a}.deleted_at IS NULL`;
-  if (SEES_ALL_OUT.includes(user.role)) return { sql: live, params: [] };
-  if (user.role === 'viewer') return { sql: `${live} AND ${a}.status IN ('SELESAI','DIKIRIM')`, params: [] };
+  if (has(user, 'surat.lihat_semua')) return { sql: live, params: [] };
   const uid = `$${offset + 1}`;
   const unit = `$${offset + 2}`;
-  const unitClause = user.role === 'pejabat' ? `OR EXISTS (SELECT 1 FROM users cu WHERE cu.id=${a}.created_by AND cu.unit_id=${unit})` : '';
-  return { sql: `(${live} AND (${a}.created_by=${uid} ${unitClause}))`, params: user.role === 'pejabat' ? [user.id, user.unit_id ?? 0] : [user.id] };
+  const head = has(user, 'unit.kepala');
+  const unitClause = head ? `OR EXISTS (SELECT 1 FROM users cu WHERE cu.id=${a}.created_by AND cu.unit_id=${unit})` : '';
+  const limited = has(user, 'surat.lihat_terbatas') ? `OR ${a}.status IN ('SELESAI','DIKIRIM')` : '';
+  return { sql: `(${live} AND (${a}.created_by=${uid} ${unitClause} ${limited}))`, params: head ? [user.id, user.unit_id ?? 0] : [user.id] };
 }
 
 /** Pembangun WHERE. `add`: semua `?` memakai satu nilai yang sama. `addEach`: tiap `?` nilainya sendiri. */
