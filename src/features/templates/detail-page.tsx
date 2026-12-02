@@ -15,6 +15,7 @@ import { FilePicker } from '@/components/app/file-picker';
 import { Field } from '@/components/app/form-field';
 import { Page, PageHeader, Section } from '@/components/app/page';
 import { Async, Loading, ErrorState } from '@/components/app/states';
+import { DocPreview } from '@/components/app/doc-preview';
 import { Stamp } from '@/components/app/status';
 import { useAction } from '@/components/app/use-action';
 import type { TemplateField } from '@/domain/letter-out';
@@ -166,7 +167,7 @@ function FieldsDialog({ id, v, onClose }: { id: number; v: Version; onClose: () 
 }
 
 function PreviewDialog({ id, v, onClose }: { id: number; v: Version; onClose: () => void }) {
-  const q = useQuery({ queryKey: ['template-preview', id, v.id], queryFn: () => api.get<{ html: string }>(`/templates/${id}/versi/${v.id}/pratinjau`) });
+  const q = useQuery({ queryKey: ['template-preview', id, v.id], queryFn: () => api.get<{ html?: string; halaman?: string[] }>(`/templates/${id}/versi/${v.id}/pratinjau`) });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-4xl">
@@ -176,7 +177,7 @@ function PreviewDialog({ id, v, onClose }: { id: number; v: Version; onClose: ()
         </DialogHeader>
         <DialogBody>
           {q.isPending ? <Loading label="Sedang menyiapkan contoh…" /> : q.isError ? <ErrorState error={q.error} retry={() => q.refetch()} />
-            : <div className="preview-doc rounded-md border border-border p-6 sm:p-10" dangerouslySetInnerHTML={{ __html: q.data.html }} />}
+            : <div className="rounded-xl border border-border bg-muted p-3 sm:p-5"><DocPreview halaman={q.data.halaman} html={q.data.html} /></div>}
         </DialogBody>
       </DialogContent>
     </Dialog>

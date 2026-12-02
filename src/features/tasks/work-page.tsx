@@ -19,11 +19,20 @@ import { useUser } from '@/components/app/user-context';
 import { slaIndicator } from '@/domain/sla';
 import { api } from '@/lib/api-client';
 import { fmtDate, todayIso } from '@/lib/format';
-import { useDispositions, useTasks, type DispRow, type TaskRow } from './api';
+import { useActionQueue, useDispositions, useTasks, type ActionItem, type DispRow, type TaskRow } from './api';
 import { can } from '@/domain/roles';
 
-type View = 'disposisi' | 'tugas' | 'diberikan';
+type View = 'tindakan' | 'disposisi' | 'tugas' | 'diberikan';
 const KEYS = ['dispositions', 'tasks', 'dashboard', 'letter', 'task'];
+
+/** Yang dapat dilakukan pengguna pada pekerjaan ini, sebagai label kecil. */
+function Chips({ label = 'Dapat Anda lakukan', items }: { label?: string; items: string[] }) {
+  if (!items.length) return null;
+  return <p className="flex flex-wrap items-center gap-1.5 text-sm"><span className="text-muted-foreground">{label}:</span>{items.map((t) => <Badge key={t} tone="ok">{t}</Badge>)}</p>;
+}
+
+/** Tindakan atas disposisi yang sedang dipegang: terima, teruskan, dan (bila berizin) tugaskan. */
+const dispActions = (x: DispRow, canAssign: boolean) => [...(x.status === 'BARU' ? ['Terima'] : []), 'Teruskan ke seksi atau pejabat', ...(canAssign ? ['Tugaskan pelaksana'] : []), 'Kembalikan'];
 const dispSla = (x: DispRow) => (x.deadline ? slaIndicator(x.deadline, new Date(), !['BARU', 'DITERIMA'].includes(x.status)) : null);
 
 function Progress({ value }: { value: number }) {
@@ -35,7 +44,7 @@ function Progress({ value }: { value: number }) {
   );
 }
 
-function DispTable({ rows, sel, onAccept, busy }: { rows: DispRow[]; sel: Selection; onAccept: (id: number) => void; busy: boolean }) {
+function DispTable({ rows, sel, onAccept, busy, done, canAssign }: { rows: DispRow[]; sel: Selection; onAccept: (id: number) => void; busy: boolean; done: boolean; canAssign: boolean }) {
   return (
     <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
       <li className="hidden items-center gap-3 bg-muted/60 px-4 py-2 text-sm font-semibold text-muted-foreground md:flex"><SelectAll sel={sel} label="Pilih semua disposisi baru" /> Pilih semua</li>
@@ -49,6 +58,7 @@ function DispTable({ rows, sel, onAccept, busy }: { rows: DispRow[]; sel: Select
             <Link href={`/surat-masuk/${x.letter_in_id}`} className="font-semibold text-foreground no-underline hover:underline">{x.perihal}</Link>
             <p className="text-sm">&ldquo;{x.instruksi}&rdquo;</p>
             <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">Dari {x.dari}{x.deadline ? `, selesai ${fmtDate(x.deadline)}` : ''}.{x.tindakan.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}</div>
+            {!done && <Chips items={dispActions(x, canAssign)} />}
           </div>
           {x.status === 'BARU' && <Button size="sm" className="hidden shrink-0 sm:inline-flex" disabled={busy} onClick={() => onAccept(x.id)}>Terima</Button>}
         </li>
@@ -56,6 +66,8 @@ function DispTable({ rows, sel, onAccept, busy }: { rows: DispRow[]; sel: Select
     </ul>
   );
 }
+
+const taskActions = (t: TaskRow, given?: boolean) => (['SELESAI', 'DIBATALKAN'].includes(t.status) ? [] : given ? ['Ubah batas waktu', 'Batalkan'] : ['Laporkan kemajuan', 'Unggah hasil', 'Tandai selesai']);
 
 function TaskTable({ rows, sel, showPic, ls }: { rows: TaskRow[]; sel: Selection; showPic?: boolean; ls: ListState }) {
   return (
@@ -79,6 +91,7 @@ function TaskTable({ rows, sel, showPic, ls }: { rows: TaskRow[]; sel: Selection
                 <TableCell className="max-w-md">
                   <Link href={`/tugas/${t.id}`} className="line-clamp-2 font-semibold text-foreground no-underline hover:underline">{t.judul}</Link>
                   <span className="block truncate text-muted-foreground">{t.no_agenda} · {t.perihal}</span>
+                  <Chips items={taskActions(t, showPic)} />
                 </TableCell>
                 <TableCell>{showPic ? t.pic_nama : t.assigner_nama}</TableCell>
                 <TableCell><StatusTask status={t.status} /></TableCell>
@@ -98,6 +111,7 @@ function TaskTable({ rows, sel, showPic, ls }: { rows: TaskRow[]; sel: Selection
               <Link href={`/tugas/${t.id}`} className="font-semibold text-foreground no-underline">{t.judul}</Link>
               <p className="truncate text-sm text-muted-foreground">{showPic ? t.pic_nama : `Dari ${t.assigner_nama}`} · {t.no_agenda}</p>
               <Progress value={t.progress} />
+              <Chips items={taskActions(t, showPic)} />
             </div>
           </li>
         ))}
@@ -106,12 +120,34 @@ function TaskTable({ rows, sel, showPic, ls }: { rows: TaskRow[]; sel: Selection
   );
 }
 
+/** Surat yang menunggu tindakan Anda, masing-masing dengan tindakan yang boleh Anda lakukan sesuai peran. */
+function ActionList({ rows }: { rows: ActionItem[] }) {
+  return (
+    <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
+      {rows.map((x) => {
+        const href = x.arah === 'masuk' ? `/surat-masuk/${x.id}` : `/surat-keluar/${x.id}`;
+        return (
+          <li key={`${x.arah}${x.id}`} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2"><Badge tone={x.arah === 'masuk' ? 'neutral' : 'accent'}>{x.arah === 'masuk' ? 'Surat masuk' : 'Surat keluar'}</Badge><Stamp>{x.no_agenda}</Stamp><span className="text-sm text-muted-foreground">{x.statusLabel}</span></div>
+              <Link href={href} className="font-semibold text-foreground no-underline hover:underline">{x.perihal}</Link>
+              <p className="truncate text-sm text-muted-foreground">{x.arah === 'masuk' ? 'Dari' : 'Kepada'} {x.pihak} · {fmtDate(x.tanggal)}</p>
+              <Chips label="Yang dapat Anda lakukan" items={x.aksi} />
+            </div>
+            <Button asChild size="sm" className="shrink-0 self-start sm:self-center"><Link href={href}>{x.aksi[0]}</Link></Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 type Bulk = 'proses' | 'selesai' | 'tenggat' | 'batal' | 'terima' | null;
 
 /** Disposisi dan tugas dalam satu tempat. Satu tampilan aktif sekaligus, jadi pilihan untuk aksi massal tidak tercampur. */
 export function WorkPage() {
   const user = useUser();
-  const ls = useListState<View>('disposisi', { sort: 'tenggat', dir: 'asc' });
+  const ls = useListState<View>('tindakan', { sort: 'tenggat', dir: 'asc' });
   const { view, set, sort, dir } = ls;
   const [done, setDone] = useState(false);
   const gives = can.assign(user);
@@ -120,8 +156,9 @@ export function WorkPage() {
   const mine = useTasks(mineParams);
   const givenParams = { ...(done ? { scope: 'diberikan', status: 'SELESAI,DIBATALKAN' } : { scope: 'diberikan', antrian: 'terbuka' }), sort, dir };
   const given = useTasks(givenParams);
-  const active = view === 'disposisi' ? disp : view === 'tugas' ? mine : given;
-  const items = (active.data?.items || []) as (DispRow | TaskRow)[];
+  const queue = useActionQueue();
+  const active = view === 'disposisi' ? disp : view === 'tugas' ? mine : view === 'diberikan' ? given : null;
+  const items = (active?.data?.items || []) as (DispRow | TaskRow)[];
   const selectable = view === 'disposisi' ? (items as DispRow[]).filter((x) => x.status === 'BARU').map((x) => x.id) : items.map((x) => x.id);
   const sel = useSelection(selectable, `${view}|${done}`);
   const bulk = useBulkAction(KEYS, (id) => { const x = items.find((r) => r.id === id); return x ? ('judul' in x ? x.judul : x.perihal) : `Data ${id}`; });
@@ -130,23 +167,29 @@ export function WorkPage() {
   const [deadline, setDeadline] = useState(todayIso());
   const close = () => setOpen(null);
   const views: { value: View; label: string; count?: number }[] = [
+    { value: 'tindakan', label: 'Perlu tindakan', count: queue.data?.length },
     { value: 'disposisi', label: 'Disposisi untuk saya', count: disp.data?.total },
     { value: 'tugas', label: 'Tugas saya', count: mine.data?.total },
     ...(gives ? [{ value: 'diberikan' as View, label: 'Tugas yang saya berikan', count: given.data?.total }] : []),
   ];
   return (
     <Page wide>
-      <PageHeader title="Pekerjaan Saya" intro="Disposisi dan tugas untuk Anda. Yang paling dekat batas waktunya ada di atas.">
+      <PageHeader title="Pekerjaan Saya" intro="Surat yang menunggu tindakan Anda, disposisi, dan tugas. Tiap pekerjaan menunjukkan apa yang dapat Anda lakukan sesuai peran.">
         {view !== 'disposisi' && <ExportMenu path="/tasks" params={view === 'tugas' ? mineParams : givenParams} label="Ekspor tugas" />}
       </PageHeader>
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <FilterButtons label="Jenis pekerjaan" value={view} onChange={(v) => set({ tampil: v })} options={views} />
-        <FilterButtons label="Keadaan" value={done ? 'selesai' : 'belum'} onChange={(v) => setDone(v === 'selesai')} options={[{ value: 'belum', label: 'Belum selesai' }, { value: 'selesai', label: 'Sudah selesai' }]} />
+        {view !== 'tindakan' && <FilterButtons label="Keadaan" value={done ? 'selesai' : 'belum'} onChange={(v) => setDone(v === 'selesai')} options={[{ value: 'belum', label: 'Belum selesai' }, { value: 'selesai', label: 'Sudah selesai' }]} />}
       </div>
 
+      {view === 'tindakan' && (
+        <Async q={queue} isEmpty={(d) => d.length === 0} empty={<Empty title="Tidak ada surat yang menunggu tindakan Anda" text="Surat yang perlu Anda ajukan, tinjau, disposisikan, paraf, atau tandatangani muncul di sini sesuai peran Anda." />}>
+          {(d) => <ActionList rows={d} />}
+        </Async>
+      )}
       {view === 'disposisi' && (
         <Async q={disp} isEmpty={(d) => d.items.length === 0} empty={<Empty title={done ? 'Belum ada disposisi yang selesai' : 'Tidak ada disposisi yang menunggu Anda'} text={done ? undefined : 'Disposisi baru dari pimpinan akan muncul di sini.'} />}>
-          {(d) => <DispTable rows={d.items} sel={sel} onAccept={(id) => accept.mutate(id)} busy={accept.isPending} />}
+          {(d) => <DispTable rows={d.items} sel={sel} onAccept={(id) => accept.mutate(id)} busy={accept.isPending} done={done} canAssign={gives} />}
         </Async>
       )}
       {view === 'tugas' && (

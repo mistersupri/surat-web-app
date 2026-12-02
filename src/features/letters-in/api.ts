@@ -48,7 +48,7 @@ export const useLetterIn = (id: number | string, enabled = true) =>
 export const useTimeline = (base: string, key: unknown[]) =>
   useQuery({ queryKey: ['timeline', ...key], queryFn: () => api.get<TimelineEntry[]>(`${base}/timeline`) });
 
-export interface UserOption { id: number; username: string; nama: string; jabatan: string | null; roles: { kode: string; nama: string }[]; permissions: string[]; unit_id: number | null; unit_nama: string | null }
-export interface UnitOption { id: number; nama: string; kode: string; aktif: boolean; jumlah_pengguna: number; instansi_id: number | null; instansi_nama: string | null; internal: boolean }
+export interface UserOption { id: number; username: string; nama: string; jabatan: string | null; nip?: string | null; pangkat?: string | null; roles: { kode: string; nama: string }[]; permissions: string[]; unit_id: number | null; unit_nama: string | null }
+export interface UnitOption { id: number; nama: string; kode: string; aktif: boolean; jumlah_pengguna: number; jumlah_nonaktif: number; instansi_id: number | null; instansi_nama: string | null; internal: boolean }
 export const useUserOptions = () => useQuery({ queryKey: ['user-options'], queryFn: () => api.get<UserOption[]>('/users/options'), staleTime: 300_000 });
 export const useUnits = () => useQuery({ queryKey: ['units'], queryFn: () => api.get<UnitOption[]>('/units'), staleTime: 300_000 });

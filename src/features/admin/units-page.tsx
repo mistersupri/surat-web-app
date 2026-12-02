@@ -55,7 +55,7 @@ export function UnitsPage() {
                 <li key={u.id}><Card><CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-col gap-1">
                     <p className="flex flex-wrap items-center gap-2 text-base font-bold">{u.nama}{!u.aktif && <Badge tone="late">Tidak dipakai</Badge>}</p>
-                    <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Stamp>{u.kode}</Stamp>{u.internal ? `${u.jumlah_pengguna} pengguna aktif` : 'Untuk alamat surat'}</p>
+                    <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Stamp>{u.kode}</Stamp>{u.internal ? `${u.jumlah_pengguna} pengguna aktif${u.jumlah_nonaktif ? `, ${u.jumlah_nonaktif} nonaktif` : ''}` : 'Untuk alamat surat'}</p>
                   </div>
                   <div className="flex gap-2">
                     <Button variant="outline" onClick={() => setEdit(u)}>Ubah</Button>
@@ -68,7 +68,7 @@ export function UnitsPage() {
         ))}
       </Async>
       {del && <DeleteDialog open onOpenChange={(o) => !o && setDel(null)} title={`Hapus unit ${del.nama}?`} path={`/units/${del.id}`} keys={KEYS} success="Unit kerja sudah dihapus."
-        description="Hanya dapat dihapus bila tidak punya pengguna dan belum dipakai surat atau disposisi. Selain itu cukup ditandai tidak dipakai." />}
+        description="Hanya dapat dihapus bila tidak punya pengguna aktif dan belum dipakai surat atau disposisi. Pengguna yang sudah dinonaktifkan dilepas dari unit ini. Selain itu cukup ditandai tidak dipakai." />}
       {edit && <UnitDialog unit={edit === 'baru' ? null : edit} onClose={() => setEdit(null)} />}
     </Page>
   );

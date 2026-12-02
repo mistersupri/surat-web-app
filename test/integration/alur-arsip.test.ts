@@ -191,7 +191,12 @@ test('arsip: berkas, isi berkas dengan kategori surat, impor, ekspor, dan tabel 
   assert.equal(added.ditambah, 2);
   assert.equal((await s.tu.post(`/api/arsip/berkas/${b.id}/isi`, { items: [{ arah: 'masuk', id: masuk.id }] })).dilewati, 1);
   const found = await s.tu.get(`/api/arsip/berkas/${b.id}/isi?q=BERKAS`);
-  assert.ok(found.some((x: any) => x.arah === 'masuk' && x.sudah));
+  assert.ok(found.items.some((x: any) => x.arah === 'masuk' && x.sudah));
+  // Tanpa kata kunci daftar tetap terisi dan berhalaman; surat yang belum ada di berkas lebih dulu.
+  const semua = await s.tu.get(`/api/arsip/berkas/${b.id}/isi?pageSize=1&page=1`);
+  assert.equal(semua.items.length, 1);
+  assert.ok(semua.total >= 2 && semua.pageSize === 1);
+  await expectStatus(s.tu.get(`/api/arsip/berkas/${b.id}/isi?q=x`), 400);
   const d = await s.pimpinan.get(`/api/arsip/berkas/${b.id}`);
   assert.equal(d.berkas.jumlah_isi, 2);
   assert.deepEqual(d.isi.map((x: any) => x.arah), ['masuk', 'keluar']);

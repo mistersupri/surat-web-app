@@ -86,7 +86,12 @@ export async function berkasDetail(d: Deps, ctx: Ctx, id: number) {
 export async function searchLetters(d: Deps, ctx: Ctx, id: number, q: Record<string, string | undefined>) {
   requireManage(ctx);
   const text = String(q.q || '').trim().slice(0, 100);
-  return text.length < 2 ? [] : d.uow.read.berkas.searchLetters(ctx.actor, text, id);
+  // Kata kunci boleh kosong (daftar surat terbaru); bila diisi minimal 2 huruf. Berhalaman agar daftar panjang tetap ringan.
+  if (text && text.length < 2) throw invalid('Kata kunci minimal 2 huruf');
+  const pageSize = Math.min(Math.max(parseInt(q.pageSize || '', 10) || 10, 1), 50);
+  const page = Math.max(parseInt(q.page || '', 10) || 1, 1);
+  const r = await d.uow.read.berkas.searchLetters(ctx.actor, text, id, { limit: pageSize, offset: (page - 1) * pageSize });
+  return { ...r, page, pageSize };
 }
 
 /** Tambahkan surat ke berkas. `items`: [{ arah, id }]; surat yang sudah ada di berkas dilewati. */

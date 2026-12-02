@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterAll, beforeAll, test } from 'vitest';
+import sharp from 'sharp';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import * as demoModule from '../../scripts/demo.mjs';
@@ -192,7 +193,16 @@ test('identitas aplikasi: admin mengubah nama, judul tab, dan ikon; halaman mema
   const icon = await fetch(`${url}/api/branding/ikon`);
   assert.equal(icon.status, 200);
   assert.equal(icon.headers.get('content-type'), 'image/png');
-  assert.match(await (await fetch(`${url}/masuk`)).text(), /rel="icon" href="\/api\/branding\/ikon\?v=1"/);
+  // Favicon memakai versi persegi yang dipangkas (32 dan 64 px), bukan berkas mentah; ikon layar utama 180 px.
+  const halaman = await (await fetch(`${url}/masuk`)).text();
+  assert.match(halaman, /rel="icon" href="\/api\/branding\/ikon\?v=1&amp;s=32"/);
+  assert.match(halaman, /rel="apple-touch-icon" href="\/api\/branding\/ikon\?v=1&amp;s=180"/);
+  const kecil = await fetch(`${url}/api/branding/ikon?v=1&s=64`);
+  assert.equal(kecil.headers.get('content-type'), 'image/png');
+  const meta = await sharp(Buffer.from(await kecil.arrayBuffer())).metadata();
+  assert.deepEqual([meta.width, meta.height], [64, 64]);
+  // Ukuran yang tidak dikenal memberi berkas asli.
+  assert.equal((await fetch(`${url}/api/branding/ikon?s=999`)).status, 200);
   await admin.call('DELETE', '/api/branding/ikon');
   assert.equal((await fetch(`${url}/api/branding/ikon`)).status, 404);
 });

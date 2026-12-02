@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { invalid, isAppError, unavailable } from '@/domain/errors';
 import { hariTanggalIndo, tanggalIndo } from '@/domain/calendar';
+import { pdfToPageImages } from './pages';
 import { BAWAAN, SISTEM_FIELDS, tableRows, type TemplateField } from '@/domain/letter-out';
 import type { DefaultTemplate, DocumentRenderer, LampiranPage, RenderValues } from '@/server/application/ports';
 import { richToBlocks, richToRuns, textWidth } from './rich-ooxml';
@@ -272,7 +273,13 @@ export async function docxToHtml(buffer: Buffer) {
   return r.value.replace(/(<p[^>]*>(?:<(?:strong|em|u|s)>)*)(\d+\.|•|–)\t/g, '$1$2&nbsp;&nbsp;');
 }
 
-export async function docxToPdf(buffer: Buffer) {
+/** LibreOffice memakai satu profil pengguna bersama; dua konversi bersamaan saling mengunci, jadi dijalankan bergiliran. */
+let pdfQueue: Promise<unknown> = Promise.resolve();
+const oneAtATime = <T,>(fn: () => Promise<T>): Promise<T> => { const run = pdfQueue.then(fn, fn); pdfQueue = run.catch(() => {}); return run; };
+
+export const docxToPdf = (buffer: Buffer) => oneAtATime(() => convertToPdf(buffer));
+
+async function convertToPdf(buffer: Buffer) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'surat-pdf-'));
   const src = path.join(dir, `${crypto.randomUUID()}.docx`);
   try {
@@ -287,6 +294,29 @@ export async function docxToPdf(buffer: Buffer) {
     throw unavailable('Konversi PDF tidak tersedia di server ini (LibreOffice tidak ditemukan atau gagal). Gunakan DOCX atau cetak dari pratinjau');
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Pratinjau terakhir per isi dokumen: mengetik yang tidak mengubah surat (mis. berpindah isian) tidak memanggil LibreOffice lagi. */
+const pageCache = new Map<string, string[]>();
+const CACHE_MAX = 24;
+
+/**
+ * Halaman surat sebagai gambar, hasil render LibreOffice (sama dengan unduhan PDF). Null bila LibreOffice tidak tersedia,
+ * sehingga pemanggil jatuh ke pratinjau HTML.
+ */
+export async function docxToPages(buffer: Buffer): Promise<string[] | null> {
+  const key = crypto.createHash('sha1').update(buffer).digest('hex');
+  const hit = pageCache.get(key);
+  if (hit) { pageCache.delete(key); pageCache.set(key, hit); return hit; }
+  try {
+    const pages = await pdfToPageImages(await docxToPdf(buffer));
+    if (!pages.length) return null;
+    pageCache.set(key, pages);
+    if (pageCache.size > CACHE_MAX) pageCache.delete(pageCache.keys().next().value as string);
+    return pages;
+  } catch {
+    return null;
   }
 }
 
@@ -458,6 +488,7 @@ export const docxRenderer: DocumentRenderer = {
   render: renderDocx,
   nomorIsUrut,
   toHtml: docxToHtml,
+  toPages: docxToPages,
   toPdf: docxToPdf,
   defaultTemplates: () => [
     ...DEFAULT_TEMPLATES.map(({ paragraphs, ...t }) => ({ ...t, docx: () => buildDocx(paragraphs) })),

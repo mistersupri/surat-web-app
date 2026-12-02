@@ -123,7 +123,9 @@ export async function previewVersion(d: Deps, _ctx: Ctx, id: number, vid: number
   const values = Object.fromEntries(v.fields.map((f) => [f.name, f.type === 'table'
     ? [Object.fromEntries((f.columns || []).map((c) => [c.name, `[${c.name}]`]))]
     : `[${f.name}]`]));
-  return { html: await d.documents.toHtml(d.documents.render(await d.files.read(v.file_path), values)) };
+  const docx = d.documents.render(await d.files.read(v.file_path), values);
+  const [html, halaman] = await Promise.all([d.documents.toHtml(docx), d.documents.toPages(docx)]);
+  return { html, halaman: halaman ?? undefined };
 }
 
 export const parseIds = (id: string, vid?: string) => ({ id: int(id, 'ID'), vid: vid ? int(vid, 'Versi') : 0 });

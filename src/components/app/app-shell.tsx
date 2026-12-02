@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { BellIcon, ChevronDownIcon, KeyRoundIcon, LogOutIcon, PlusIcon, SearchIcon } from 'lucide-react';
+import { BellIcon, ChevronDownIcon, KeyRoundIcon, LogOutIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { api } from '@/lib/api-client';
@@ -14,6 +14,7 @@ import { ThemeMenu } from './theme';
 import { BrandMark } from './branding';
 import { can } from '@/domain/roles';
 import { useUser } from './user-context';
+import { useSidebarCollapsed } from './sidebar-state';
 
 function useCounts() {
   const user = useUser();
@@ -83,11 +84,15 @@ function GlobalSearch() {
 }
 
 /** Tindakan cepat di bawah menu samping (navy, agar kuning tetap satu per layar), sesuai peran: TU mencatat, penulis membuat surat. */
-function SideAction() {
+function SideAction({ compact }: { compact?: boolean }) {
   const user = useUser();
-  if (can.manageIn(user)) return <Button asChild variant="dark" className="w-full"><Link href="/surat-masuk/baru"><PlusIcon aria-hidden /> Catat Surat Masuk</Link></Button>;
-  if (can.writeOut(user)) return <Button asChild variant="dark" className="w-full"><Link href="/buat-surat"><PlusIcon aria-hidden /> Buat Surat</Link></Button>;
-  return null;
+  const act = can.manageIn(user) ? { href: '/surat-masuk/baru', label: 'Catat Surat Masuk' } : can.writeOut(user) ? { href: '/buat-surat', label: 'Buat Surat' } : null;
+  if (!act) return null;
+  return (
+    <Button asChild variant="dark" className={compact ? 'mx-auto size-11 p-0' : 'w-full'}>
+      <Link href={act.href} aria-label={compact ? act.label : undefined} title={compact ? act.label : undefined}><PlusIcon aria-hidden />{!compact && ` ${act.label}`}</Link>
+    </Button>
+  );
 }
 
 /**
@@ -100,31 +105,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const counts = useCounts();
   const groups = navGroups(user, counts);
   const mobile = mobileNav(user, counts);
+  const [collapsed, setCollapsed] = useSidebarCollapsed();
   return (
     <div className="flex min-h-dvh">
-      <aside className="no-print hidden w-64 shrink-0 border-r border-border bg-card lg:block">
+      <aside className={cn('no-print hidden shrink-0 border-r border-border bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none lg:block', collapsed ? 'w-[4.5rem]' : 'w-64')}>
         <div className="sticky top-0 flex h-dvh flex-col">
-          <Link href="/" className="flex h-16 shrink-0 items-center border-b border-border px-5 no-underline"><BrandMark /></Link>
-          <nav aria-label="Menu utama" className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-3">
+          <Link href="/" className={cn('flex h-16 shrink-0 items-center border-b border-border no-underline', collapsed ? 'justify-center px-2' : 'px-5')} title={collapsed ? 'Beranda' : undefined}><BrandMark compact={collapsed} /></Link>
+          <nav aria-label="Menu utama" className={cn('flex flex-1 flex-col gap-5 overflow-y-auto py-3', collapsed ? 'px-2' : 'px-4')}>
             {groups.map((g, i) => (
               <div key={g.label || i} className="flex flex-col gap-1">
-                {g.label && <p className="px-4 pb-1 text-xs font-semibold text-muted-foreground">{g.label}</p>}
+                {g.label && (collapsed ? <hr aria-hidden className="mx-3 border-line" /> : <p className="px-4 pb-1 text-xs font-semibold text-muted-foreground">{g.label}</p>)}
                 {g.items.map((it) => {
                   const on = isActive(pathname, it.href);
                   return (
-                    <Link key={it.href} href={it.href} aria-current={on ? 'page' : undefined}
-                      className={cn('flex h-10 items-center gap-3 rounded-full px-4 text-sm font-medium no-underline transition-colors duration-150',
+                    <Link key={it.href} href={it.href} aria-current={on ? 'page' : undefined} title={collapsed ? it.label : undefined}
+                      className={cn('relative flex h-10 items-center rounded-full text-sm font-medium no-underline transition-colors duration-150', collapsed ? 'justify-center' : 'gap-3 px-4',
                         on ? 'bg-primary font-semibold text-primary-foreground' : 'text-foreground hover:bg-muted')}>
                       <it.icon className={cn('size-[18px] shrink-0', on ? '' : 'text-muted-foreground')} aria-hidden />
-                      <span className="truncate">{it.label}</span>
-                      {it.count ? <span className={cn('ml-auto min-w-5 rounded-full px-1.5 text-center text-xs font-bold leading-5', on ? 'bg-accent text-accent-foreground' : 'bg-accent text-accent-foreground')} aria-label={`${it.count} perlu perhatian`}>{short(it.count)}</span> : null}
+                      <span className={cn('truncate', collapsed && 'sr-only')}>{it.label}</span>
+                      {it.count ? (collapsed
+                        ? <span className="absolute right-1.5 top-1 size-2.5 rounded-full bg-accent ring-2 ring-card" aria-label={`${it.count} perlu perhatian`} />
+                        : <span className="ml-auto min-w-5 rounded-full bg-accent px-1.5 text-center text-xs font-bold leading-5 text-accent-foreground" aria-label={`${it.count} perlu perhatian`}>{short(it.count)}</span>) : null}
                     </Link>
                   );
                 })}
               </div>
             ))}
           </nav>
-          {(can.manageIn(user) || can.writeOut(user)) && <div className="flex flex-col gap-3 border-t border-line p-4"><SideAction /></div>}
+          {(can.manageIn(user) || can.writeOut(user)) && <div className={cn('flex flex-col gap-3 border-t border-line', collapsed ? 'p-2' : 'p-4')}><SideAction compact={collapsed} /></div>}
+          <div className={cn('border-t border-line', collapsed ? 'p-2' : 'px-4 py-2')}>
+            <button type="button" onClick={() => setCollapsed(!collapsed)} aria-pressed={collapsed} aria-label={collapsed ? 'Perluas menu samping' : 'Ciutkan menu samping'} title={collapsed ? 'Perluas menu' : undefined}
+              className={cn('flex h-10 w-full cursor-pointer items-center rounded-full text-sm font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground', collapsed ? 'justify-center' : 'gap-3 px-4')}>
+              {collapsed ? <PanelLeftOpenIcon className="size-[18px]" aria-hidden /> : <PanelLeftCloseIcon className="size-[18px]" aria-hidden />}
+              {!collapsed && <span>Ciutkan menu</span>}
+            </button>
+          </div>
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">

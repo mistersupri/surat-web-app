@@ -99,7 +99,9 @@ async function render(d: Deps, ctx: Ctx, b: Body) {
 
 export async function preview(d: Deps, ctx: Ctx, b: Body) {
   const { docx, nomor } = await render(d, ctx, b);
-  return { html: await d.documents.toHtml(docx), nomor };
+  // `halaman`: gambar hasil render (setia pada Word dan PDF), bila tersedia. `html`: pratinjau sederhana, juga cadangan bila halaman tidak ada.
+  const [html, halaman] = await Promise.all([d.documents.toHtml(docx), d.documents.toPages(docx)]);
+  return { html, halaman: halaman ?? undefined, nomor };
 }
 
 export async function download(d: Deps, ctx: Ctx, b: Body, format: unknown) {

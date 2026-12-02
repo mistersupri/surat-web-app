@@ -13,6 +13,10 @@ export interface TaskDetail {
   can: { update: boolean; batal: boolean; edit: boolean; buka: boolean };
 }
 
+export interface ActionItem { arah: 'masuk' | 'keluar'; id: number; no_agenda: string; perihal: string; pihak: string; status: string; statusLabel: string; tanggal: string; aksi: string[] }
+/** Surat yang menunggu tindakan dan dapat dikerjakan pengguna ini. */
+export const useActionQueue = () => useQuery({ queryKey: ['dashboard', 'tindakan'], queryFn: () => api.get<ActionItem[]>('/dashboard/tindakan') });
+
 export const useTasks = (params: Record<string, string | number>) =>
   useQuery({ queryKey: ['tasks', params], queryFn: () => api.get<Page<TaskRow>>(`/tasks${qs({ pageSize: 20, ...params })}`) });
 export const useDispositions = (params: Record<string, string | number>) =>

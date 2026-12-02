@@ -139,7 +139,8 @@ const INTERNAL = '(un.instansi_id IS NULL OR EXISTS (SELECT 1 FROM instansi i WH
 export const unitsRepo = (db: Db): UnitsRepo => ({
   list: (instansiId) => db.all(
     `SELECT un.*, i.nama AS instansi_nama, ${INTERNAL} AS internal,
-            (SELECT count(*)::int FROM users u WHERE u.unit_id=un.id AND u.aktif) AS jumlah_pengguna
+            (SELECT count(*)::int FROM users u WHERE u.unit_id=un.id AND u.aktif) AS jumlah_pengguna,
+            (SELECT count(*)::int FROM users u WHERE u.unit_id=un.id AND NOT u.aktif) AS jumlah_nonaktif
        FROM units un LEFT JOIN instansi i ON i.id=un.instansi_id
       WHERE ($1::int IS NULL OR un.instansi_id=$1) ORDER BY ${INTERNAL} DESC, lower(i.nama), lower(un.nama)`, [instansiId ?? null]),
   isActive: async (id) => Boolean(await db.one(`SELECT 1 FROM units un WHERE un.id=$1 AND un.aktif AND ${INTERNAL}`, [id])),
@@ -152,10 +153,12 @@ export const unitsRepo = (db: Db): UnitsRepo => ({
   idByCode: async (kode) => (await db.one<{ id: number }>('SELECT id FROM units WHERE upper(kode)=upper($1)', [kode]))?.id ?? null,
   idByName: async (instansiId, nama) => (await db.one<{ id: number }>('SELECT id FROM units WHERE instansi_id=$1 AND lower(nama)=lower($2)', [instansiId, nama.trim()]))?.id ?? null,
   remove: (id) => tryDelete(db, 'DELETE FROM units WHERE id=$1', [id]),
-  usage: async (id) => (await db.one<{ pengguna: number; surat: number }>(
-    `SELECT (SELECT count(*)::int FROM users WHERE unit_id=$1) AS pengguna,
+  usage: async (id) => (await db.one<{ pengguna: number; nonaktif: number; surat: number }>(
+    `SELECT (SELECT count(*)::int FROM users WHERE unit_id=$1 AND aktif) AS pengguna,
+            (SELECT count(*)::int FROM users WHERE unit_id=$1 AND NOT aktif) AS nonaktif,
             (SELECT count(*)::int FROM letters_in li, units un WHERE un.id=$1 AND lower(li.unit_kerja)=lower(un.nama))
               + (SELECT count(*)::int FROM letters_out lo, units un WHERE un.id=$1 AND lower(lo.unit_kerja)=lower(un.nama)) AS surat`, [id]))!,
+  detachInactiveUsers: async (id) => { await db.q('UPDATE users SET unit_id=NULL WHERE unit_id=$1 AND NOT aktif', [id]); },
   adoptOrphans: async (instansiId) => { await db.q('UPDATE units SET instansi_id=$1 WHERE instansi_id IS NULL', [instansiId]); },
 });
 

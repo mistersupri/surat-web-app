@@ -27,8 +27,11 @@ export const journalRepo = (db: Db): JournalRepo => ({
     const params: unknown[] = [];
     const where: string[] = [];
     if (f.aksi) { params.push(f.aksi); where.push(`a.aksi = $${params.length}`); }
+    if (f.pola.length) { params.push(f.pola); where.push(`a.aksi LIKE ANY($${params.length}::text[])`); }
+    if (f.from) { params.push(f.from); where.push(`a.created_at >= $${params.length}::date`); }
+    if (f.to) { params.push(f.to); where.push(`a.created_at < ($${params.length}::date + 1)`); }
     if (f.user) { params.push(f.user); where.push(`a.user_id = $${params.length}`); }
-    if (f.q) { params.push(`%${f.q}%`); where.push(`(a.entitas_id ILIKE $${params.length} OR a.detail::text ILIKE $${params.length})`); }
+    if (f.q) { params.push(`%${f.q}%`); where.push(`(a.entitas_id ILIKE $${params.length} OR a.aksi ILIKE $${params.length} OR a.entitas ILIKE $${params.length} OR a.ip ILIKE $${params.length} OR a.detail::text ILIKE $${params.length})`); }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const items = await db.all(`SELECT a.id,a.aksi,a.entitas,a.entitas_id,a.detail,a.ip,a.created_at,u.nama AS user_nama
                                   FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ${w} ORDER BY a.id DESC LIMIT ${f.limit} OFFSET ${f.offset}`, params);
