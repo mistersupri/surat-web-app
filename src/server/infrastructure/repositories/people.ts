@@ -1,6 +1,6 @@
 import type { Actor } from '@/domain/roles';
 import type { SessionsRepo, SettingsRepo, UnitsRepo, UsersRepo } from '@/server/application/ports';
-import type { Db } from '../db/client';
+import { tryDelete, type Db } from '../db/client';
 import { pageParams, Where } from '../db/visibility';
 
 const ACTOR_COLS = 'u.id,u.username,u.nama,u.nip,u.jabatan,u.role,u.unit_id,u.email,un.nama AS unit_nama';
@@ -10,6 +10,7 @@ export const usersRepo = (db: Db): UsersRepo => ({
   passwordHash: async (id) => (await db.one<{ password_hash: string }>('SELECT password_hash FROM users WHERE id=$1', [id]))?.password_hash ?? null,
   setPasswordHash: async (id, hash) => { await db.q('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, id]); },
   name: async (id) => (await db.one<{ nama: string }>('SELECT nama FROM users WHERE id=$1', [id]))?.nama ?? null,
+  unitId: async (id) => (await db.one<{ unit_id: number | null }>('SELECT unit_id FROM users WHERE id=$1', [id]))?.unit_id ?? null,
   signer: (id) => db.one('SELECT nama,jabatan,nip,pangkat FROM users WHERE id=$1', [id]),
   isActive: async (id) => Boolean(await db.one('SELECT 1 FROM users WHERE id=$1 AND aktif', [id])),
   isSigner: async (id) => Boolean(await db.one(`SELECT 1 FROM users WHERE id=$1 AND aktif AND role IN ('pimpinan','pejabat','superadmin')`, [id])),
@@ -48,6 +49,10 @@ export const usersRepo = (db: Db): UsersRepo => ({
     [u.nama, u.nip, u.pangkat, u.jabatan, u.email, u.role, u.unit_id, u.aktif, id],
   )),
   setActive: async (id, aktif) => Boolean(await db.one('UPDATE users SET aktif=$1 WHERE id=$2 RETURNING id', [aktif, id])),
+  setRole: async (id, role) => Boolean(await db.one('UPDATE users SET role=$1 WHERE id=$2 RETURNING id', [role, id])),
+  countActiveByRole: async (role) => (await db.one<{ n: number }>('SELECT count(*)::int AS n FROM users WHERE aktif AND role=$1', [role]))!.n,
+  remove: (id) => tryDelete(db, 'DELETE FROM users WHERE id=$1', [id]),
+  roleCounts: async () => Object.fromEntries((await db.all<{ role: string; n: number }>('SELECT role, count(*)::int AS n FROM users WHERE aktif GROUP BY role')).map((r) => [r.role, r.n])),
   count: async () => (await db.one<{ n: number }>('SELECT count(*) AS n FROM users'))!.n,
   idByUsername: async (username) => (await db.one<{ id: number }>('SELECT id FROM users WHERE username=$1', [username]))?.id ?? null,
 });
@@ -94,6 +99,11 @@ export const unitsRepo = (db: Db): UnitsRepo => ({
   ensure: async (kode, nama) => { await db.q('INSERT INTO units(kode,nama) VALUES($1,$2) ON CONFLICT (kode) DO NOTHING', [kode, nama]); },
   idByCode: async (kode) => (await db.one<{ id: number }>('SELECT id FROM units WHERE upper(kode)=upper($1)', [kode]))?.id ?? null,
   idByName: async (instansiId, nama) => (await db.one<{ id: number }>('SELECT id FROM units WHERE instansi_id=$1 AND lower(nama)=lower($2)', [instansiId, nama.trim()]))?.id ?? null,
+  remove: (id) => tryDelete(db, 'DELETE FROM units WHERE id=$1', [id]),
+  usage: async (id) => (await db.one<{ pengguna: number; surat: number }>(
+    `SELECT (SELECT count(*)::int FROM users WHERE unit_id=$1) AS pengguna,
+            (SELECT count(*)::int FROM letters_in li, units un WHERE un.id=$1 AND lower(li.unit_kerja)=lower(un.nama))
+              + (SELECT count(*)::int FROM letters_out lo, units un WHERE un.id=$1 AND lower(lo.unit_kerja)=lower(un.nama)) AS surat`, [id]))!,
   adoptOrphans: async (instansiId) => { await db.q('UPDATE units SET instansi_id=$1 WHERE instansi_id IS NULL', [instansiId]); },
 });
 

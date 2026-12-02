@@ -29,6 +29,7 @@ export async function dashboard(d: Deps, ctx: Ctx) {
     Object.assign(out, { antrian_tu: antrian, nomor_terakhir: nomor });
     if (!out.per_bulan) out.per_bulan = BULAN.map((nama, i) => ({ bulan: nama.slice(0, 3), masuk: monthly.masuk[i + 1] || 0, selesai: monthly.selesai[i + 1] || 0 }));
   }
+  if (is(u, 'penaklik', 'superadmin')) out.antrian_tinjau = await q.awaitingReview();
   if (!is(u, 'viewer')) {
     const [tugas, disp, terdekat] = await Promise.all([q.myTaskCounts(u.id), q.newDispositionsFor(u), q.myNearestTasks(u.id)]);
     Object.assign(out, { tugas_saya: tugas, disposisi_baru: disp, tugas_terdekat: terdekat.map((x) => ({ ...x, sla: slaIndicator(x.deadline) })) });

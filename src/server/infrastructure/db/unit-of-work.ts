@@ -8,6 +8,8 @@ import { sessionsRepo, settingsRepo, unitsRepo, usersRepo } from '../repositorie
 import { dispositionQueries, letterOutQueries, lettersInQueries, taskQueries } from '../queries/lists';
 import { insightQueries, reportQueries } from '../queries/insight';
 import { instansiRepo, klasifikasiRepo, refsRepo } from '../repositories/reference';
+import { trashRepo } from '../repositories/trash';
+import { berkasRepo } from '../repositories/berkas';
 
 /** Semua repositori terikat ke satu pelaksana kueri (pool, atau client dalam transaksi). */
 export function createRepos(db: Db): Repos {
@@ -27,6 +29,8 @@ export function createRepos(db: Db): Repos {
     refs: refsRepo(db),
     instansi: instansiRepo(db),
     klasifikasi: klasifikasiRepo(db),
+    trash: trashRepo(db),
+    berkas: berkasRepo(db),
     lettersInQueries: lettersInQueries(db),
     dispositionQueries: dispositionQueries(db),
     taskQueries: taskQueries(db),

@@ -45,6 +45,8 @@ export interface Repos {
   refs: RefsRepo;
   instansi: InstansiRepo;
   klasifikasi: KlasifikasiRepo;
+  trash: TrashRepo;
+  berkas: BerkasRepo;
   lettersInQueries: ListQueries<LetterInFilter, LetterInListRow>;
   dispositionQueries: Omit<ListQueries<DispositionFilter>, 'exportRows'>;
   taskQueries: ListQueries<TaskFilter, TaskListRow>;
@@ -65,6 +67,9 @@ export interface RefsRepo {
   insert(v: { kategori: RefKategori; nilai: string; keterangan: string | null; urutan: number }): Promise<number>;
   update(id: number, v: { nilai: string; keterangan: string | null; urutan: number; aktif: boolean }): Promise<boolean>;
   setActive(id: number, aktif: boolean): Promise<boolean>;
+  /** Jumlah data yang memakai nilai ini (surat, disposisi, konfirmasi). */
+  usage(kategori: RefKategori, nilai: string): Promise<number>;
+  remove(id: number): Promise<boolean>;
 }
 
 export type InstansiInput = Pick<Instansi, 'nama' | 'singkatan' | 'alamat' | 'telepon' | 'email'>;
@@ -73,6 +78,8 @@ export interface KlasifikasiRepo {
   list(f: KlasifikasiFilter, q: Record<string, string | undefined>): Promise<{ items: Klasifikasi[]; total: number; page: number; pageSize: number }>;
   all(f: KlasifikasiFilter): Promise<Klasifikasi[]>;
   options(): Promise<Pick<Klasifikasi, 'kode' | 'nama'>[]>;
+  find(id: number): Promise<Klasifikasi | null>;
+  remove(id: number): Promise<boolean>;
   idByKode(kode: string): Promise<number | null>;
   /** Kode resmi (ejaan di tabel) bila kode aktif dikenal. */
   canonical(kode: string): Promise<string | null>;
@@ -93,6 +100,7 @@ export interface InstansiRepo {
   /** Instansi kantor sendiri; dibuat dari nama kantor di Pengaturan bila belum ada. */
   ensureOwn(nama: string, alamat: string | null): Promise<number>;
   setActive(id: number, aktif: boolean): Promise<boolean>;
+  remove(id: number): Promise<boolean>;
 }
 
 export interface LoginUser extends Actor { aktif: boolean; password_hash: string }
@@ -105,6 +113,7 @@ export interface UsersRepo {
   passwordHash(id: number): Promise<string | null>;
   setPasswordHash(id: number, hash: string): Promise<void>;
   name(id: number): Promise<string | null>;
+  unitId(id: number): Promise<number | null>;
   signer(id: number): Promise<{ nama: string; jabatan: string | null; nip: string | null; pangkat: string | null } | null>;
   isActive(id: number): Promise<boolean>;
   isSigner(id: number): Promise<boolean>;
@@ -119,6 +128,13 @@ export interface UsersRepo {
   insert(u: NewUser): Promise<number>;
   update(id: number, u: UserChanges): Promise<boolean>;
   setActive(id: number, aktif: boolean): Promise<boolean>;
+  setRole(id: number, role: Role): Promise<boolean>;
+  /** Jumlah akun aktif dengan peran tertentu. */
+  countActiveByRole(role: Role): Promise<number>;
+  /** Hapus akun yang belum punya riwayat; 'dipakai' bila sudah tercatat di surat, disposisi, tugas, atau audit. */
+  remove(id: number): Promise<'ok' | 'dipakai' | 'tidak_ada'>;
+  /** Anggota per peran, untuk halaman Peran. */
+  roleCounts(): Promise<Record<string, number>>;
   count(): Promise<number>;
   idByUsername(username: string): Promise<number | null>;
 }
@@ -147,6 +163,9 @@ export interface UnitsRepo {
   idByName(instansiId: number, nama: string): Promise<number | null>;
   /** Pasangkan unit yang belum punya instansi ke instansi kantor sendiri. */
   adoptOrphans(instansiId: number): Promise<void>;
+  remove(id: number): Promise<'ok' | 'dipakai' | 'tidak_ada'>;
+  /** Jumlah pengguna dan surat yang memakai unit ini (surat menyimpan nama unit sebagai teks). */
+  usage(id: number): Promise<{ pengguna: number; surat: number }>;
 }
 
 export interface SettingsRepo {
@@ -251,6 +270,8 @@ export interface AttachmentRecord { id: number; nama: string; kategori: string; 
 export interface AttachmentsRepo {
   find(id: number): Promise<{ id: number; nama: string; mime: string; path: string; letter_in_id: number | null; letter_out_id: number | null } | null>;
   lastVersion(groupKey: string, letterInId: number | null, letterOutId: number | null): Promise<number>;
+  /** Jumlah dokumen suatu kategori pada surat masuk atau keluar. */
+  countKategori(arah: Arah, letterId: number, kategori: KategoriDokumen): Promise<number>;
   insert(a: { letterInId: number | null; letterOutId: number | null; taskId: number | null; kategori: KategoriDokumen; nama: string; mime: string; ukuran: number; path: string; versi: number; groupKey: string; uploaderId: number }): Promise<AttachmentRecord>;
   forLetterIn(letterId: number): Promise<Row[]>;
   forLetterOut(letterId: number): Promise<Row[]>;
@@ -278,6 +299,9 @@ export interface LettersOutRepo {
   byNomor(nomor: string, exceptId?: number): Promise<{ id: number; no_agenda: string } | null>;
   setNomor(id: number, nomor: string): Promise<void>;
   markSent(id: number, metode: string, tanggal: string): Promise<void>;
+  setStatus(id: number, status: StatusOut): Promise<void>;
+  /** Catat langkah persetujuan (aksi: PENAKLIK_SETUJU, PENAKLIK_REVISI, PARAF, PEJABAT_REVISI, SELESAI). */
+  addApproval(id: number, userId: number, aksi: string, catatan: string | null): Promise<void>;
   cancel(id: number, alasan: string): Promise<void>;
   /** Jumlah hasil pindai surat bertanda tangan (kategori TTD). */
   signedCount(id: number): Promise<number>;
@@ -301,6 +325,45 @@ export interface TemplatesRepo {
   /** Aktifkan satu versi dan nonaktifkan lainnya. Mengembalikan nomor versi, atau null bila tidak ada. */
   activate(templateId: number, versionId: number): Promise<number | null>;
   setFields(versionId: number, fields: TemplateField[]): Promise<void>;
+  /** Hapus template beserta versinya; 'dipakai' bila ada surat lama yang dibuat dari versinya. Mengembalikan path file versi bila terhapus. */
+  remove(id: number): Promise<{ hasil: 'ok' | 'dipakai' | 'tidak_ada'; paths: string[] }>;
+}
+
+export type Arah = 'masuk' | 'keluar';
+export interface TrashRow { arah: Arah; id: number; no_agenda: string; nomor: string | null; perihal: string; pihak: string; status: string; deleted_at: string; deleted_by_nama: string | null; delete_reason: string | null; dokumen: number }
+/** Tempat sampah surat (soft delete): pindahkan, pulihkan, atau hapus permanen. */
+export interface TrashRepo {
+  list(): Promise<TrashRow[]>;
+  find(arah: Arah, id: number): Promise<{ id: number; no_agenda: string; deleted: boolean } | null>;
+  softDelete(arah: Arah, id: number, userId: number, alasan: string | null): Promise<void>;
+  restore(arah: Arah, id: number): Promise<void>;
+  /** Path file lampiran milik surat, sebelum surat dihapus permanen. */
+  paths(arah: Arah, id: number): Promise<string[]>;
+  purge(arah: Arah, id: number): Promise<void>;
+}
+
+export interface BerkasInput { nomor: string; judul: string; kode_klasifikasi: string | null; tahun: number; lokasi: string | null; keterangan: string | null }
+export interface BerkasRow extends BerkasInput { id: number; aktif: boolean; jumlah_isi: number; created_at: string }
+export interface BerkasIsiRow { id: number; berkas_id: number; arah: Arah; letter_id: number; urutan: number; keterangan: string | null; no_agenda: string; nomor: string | null; perihal: string; jenis: string; tanggal: string; pihak: string }
+export interface BerkasFilter { q?: string; tahun: number | null; aktif: boolean | null; klasifikasi?: string }
+export interface BerkasRepo {
+  list(f: BerkasFilter, q: Record<string, string | undefined>): Promise<Page<BerkasRow>>;
+  all(f: BerkasFilter): Promise<BerkasRow[]>;
+  find(id: number): Promise<BerkasRow | null>;
+  idByNomor(tahun: number, nomor: string): Promise<number | null>;
+  insert(v: BerkasInput, userId: number): Promise<number>;
+  update(id: number, v: BerkasInput & { aktif: boolean }): Promise<boolean>;
+  setActive(id: number, aktif: boolean): Promise<boolean>;
+  remove(id: number): Promise<boolean>;
+  /** Isi berkas yang boleh dilihat pengguna (surat di tempat sampah tidak ikut). */
+  isi(actor: Actor, berkasId: number): Promise<BerkasIsiRow[]>;
+  allIsi(actor: Actor, berkasIds: number[] | null): Promise<(BerkasIsiRow & { berkas_nomor: string; berkas_judul: string })[]>;
+  addIsi(berkasId: number, arah: Arah, letterId: number, userId: number, keterangan: string | null): Promise<boolean>;
+  removeIsi(berkasId: number, isiId: number): Promise<boolean>;
+  /** Cari surat (masuk dan keluar) yang dapat ditambahkan ke berkas, berdasarkan nomor atau perihal. */
+  searchLetters(actor: Actor, q: string, berkasId: number): Promise<{ arah: Arah; id: number; no_agenda: string; nomor: string | null; perihal: string; tanggal: string; jenis: string; sudah: boolean }[]>;
+  /** Cari surat menurut nomor agenda atau nomor surat, untuk impor isi berkas. */
+  letterByRef(actor: Actor, ref: string, arah: Arah | null): Promise<{ arah: Arah; id: number }[]>;
 }
 
 /* ======================= Kueri baca (read model) ======================= */
@@ -309,7 +372,7 @@ export interface ArchiveFilter {
   arah?: 'masuk' | 'keluar'; tahun?: number | null; bulan?: number | null; from?: string | null; to?: string | null;
   jenis?: string; klasifikasi?: string; sifat?: string; instansi?: string; q?: string;
 }
-export type ArchiveRow = Row & { arah: 'masuk' | 'keluar'; id: number; no_agenda: string; nomor: string | null; perihal: string; pihak: string; tanggal: string; jenis: string; kode_klasifikasi: string | null; sifat: string; status: string; dokumen: number };
+export type ArchiveRow = Row & { arah: 'masuk' | 'keluar'; id: number; dibuat: string; no_agenda: string; nomor: string | null; perihal: string; pihak: string; tanggal: string; jenis: string; kode_klasifikasi: string | null; sifat: string; status: string; dokumen: number };
 export interface LetterInFilter { status?: string; sifat?: string; prioritas?: string; jenis?: string; klasifikasi?: string; q?: string; from: string | null; to: string | null; unit: number | null; pic: number | null; antrian?: string }
 export interface DispositionFilter { scope: 'saya' | 'semua'; status?: string; prioritas?: string; q?: string; antrian?: string }
 export interface TaskFilter { scope: 'saya' | 'diberikan' | 'semua'; status?: string; prioritas?: string; q?: string; antrian?: string; pic: number | null; from: string | null; to: string | null }
@@ -336,6 +399,8 @@ export interface InsightQueries {
   perUnit(): Promise<{ unit: string; jumlah: number }[]>;
   averageDaysToFinish(): Promise<number | null>;
   notForwarded(): Promise<Row[]>;
+  /** Surat masuk menunggu tinjauan dan surat keluar menunggu pemeriksaan penaklik. */
+  awaitingReview(): Promise<Row[]>;
   lastNumber(): Promise<Row | null>;
   myTaskCounts(userId: number): Promise<Record<string, number>>;
   newDispositionsFor(actor: Actor): Promise<Row[]>;
@@ -361,6 +426,8 @@ export interface FileStorage {
   validate(file: IncomingFile): string;
   save(buffer: Buffer, ext: string): Promise<string>;
   read(path: string): Promise<Buffer>;
+  /** Hapus file; tidak melempar galat bila file sudah tidak ada. */
+  remove(path: string): Promise<void>;
   mimeFor(ext: string): string;
 }
 

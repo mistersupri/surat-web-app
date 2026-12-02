@@ -13,6 +13,17 @@ export const refsRepo = (db: Db): RefsRepo => ({
   insert: async (v) => (await db.one<{ id: number }>('INSERT INTO ref_items(kategori,nilai,keterangan,urutan) VALUES($1,$2,$3,$4) RETURNING id', [v.kategori, v.nilai, v.keterangan, v.urutan]))!.id,
   update: async (id, v) => Boolean(await db.one('UPDATE ref_items SET nilai=$1, keterangan=$2, urutan=$3, aktif=$4 WHERE id=$5 RETURNING id', [v.nilai, v.keterangan, v.urutan, v.aktif, id])),
   setActive: async (id, aktif) => Boolean(await db.one('UPDATE ref_items SET aktif=$1 WHERE id=$2 RETURNING id', [aktif, id])),
+  async usage(kategori, nilai) {
+    const sql: Record<string, string> = {
+      jenis_surat: `SELECT (SELECT count(*) FROM letters_in WHERE lower(jenis)=lower($1)) + (SELECT count(*) FROM letters_out WHERE lower(jenis)=lower($1)) AS n`,
+      sifat: `SELECT (SELECT count(*) FROM letters_in WHERE lower(sifat)=lower($1)) + (SELECT count(*) FROM letters_out WHERE lower(sifat)=lower($1)) AS n`,
+      tindakan: `SELECT count(*) AS n FROM dispositions d WHERE EXISTS (SELECT 1 FROM unnest(d.tindakan) t WHERE lower(t)=lower($1))`,
+      metode_konfirmasi: `SELECT count(*) AS n FROM confirmations WHERE lower(metode)=lower($1)`,
+      metode_kirim: `SELECT count(*) AS n FROM letters_out WHERE lower(sent_method)=lower($1)`,
+    };
+    return Number((await db.one<{ n: number }>(sql[kategori], [nilai]))?.n ?? 0);
+  },
+  remove: async (id) => Boolean((await db.q('DELETE FROM ref_items WHERE id=$1', [id])).rowCount),
 });
 
 const SORTS = { nama: 'lower(i.nama)', singkatan: 'lower(i.singkatan)', surat: 'jumlah_surat', unit: 'jumlah_unit', dibuat: 'i.id' };
@@ -49,6 +60,7 @@ export const instansiRepo = (db: Db): InstansiRepo => ({
   insert: async (v) => (await db.one<{ id: number }>('INSERT INTO instansi(nama,singkatan,alamat,telepon,email) VALUES($1,$2,$3,$4,$5) RETURNING id', [v.nama, v.singkatan, v.alamat, v.telepon, v.email]))!.id,
   update: async (id, v) => Boolean(await db.one('UPDATE instansi SET nama=$1,singkatan=$2,alamat=$3,telepon=$4,email=$5,aktif=$6 WHERE id=$7 RETURNING id', [v.nama, v.singkatan, v.alamat, v.telepon, v.email, v.aktif, id])),
   setActive: async (id, aktif) => Boolean(await db.one('UPDATE instansi SET aktif=$1 WHERE id=$2 RETURNING id', [aktif, id])),
+  remove: async (id) => Boolean((await db.q('DELETE FROM instansi WHERE id=$1 AND NOT milik_sendiri', [id])).rowCount),
   async ensureOwn(nama, alamat) {
     const own = await db.one<{ id: number }>('SELECT id FROM instansi WHERE milik_sendiri ORDER BY id LIMIT 1');
     if (own) return own.id;
@@ -85,6 +97,8 @@ export const klasifikasiRepo = (db: Db): KlasifikasiRepo => ({
     return db.all<Klasifikasi>(`SELECT ${K_COLS} FROM klasifikasi k WHERE ${w.sql} ORDER BY k.kode LIMIT 20000`, w.params);
   },
   options: () => db.all('SELECT kode,nama FROM klasifikasi WHERE aktif ORDER BY kode'),
+  find: (id) => db.one<Klasifikasi>(`SELECT ${K_COLS} FROM klasifikasi k WHERE k.id=$1`, [id]),
+  remove: async (id) => Boolean((await db.q('DELETE FROM klasifikasi WHERE id=$1', [id])).rowCount),
   idByKode: async (kode) => (await db.one<{ id: number }>('SELECT id FROM klasifikasi WHERE upper(kode)=upper($1)', [kode.trim()]))?.id ?? null,
   canonical: async (kode) => (await db.one<{ kode: string }>('SELECT kode FROM klasifikasi WHERE upper(kode)=upper($1) AND aktif', [kode.trim()]))?.kode ?? null,
   insert: async (v) => (await db.one<{ id: number }>('INSERT INTO klasifikasi(kode,nama,keterangan) VALUES($1,$2,$3) RETURNING id', [v.kode, v.nama, v.keterangan]))!.id,

@@ -6,7 +6,9 @@ import { slaIndicator, type Prioritas } from './sla';
 
 export const STATUS_IN = {
   DITERIMA: 'Baru diterima',
-  MENUNGGU_DISPOSISI: 'Menunggu disposisi pimpinan',
+  MENUNGGU_TINJAUAN: 'Menunggu tinjauan penaklik',
+  PERLU_REVISI: 'Perlu revisi',
+  MENUNGGU_DISPOSISI: 'Disetujui, menunggu surat disposisi',
   DIDISPOSISIKAN: 'Sudah didisposisikan',
   SEDANG_DIPROSES: 'Sedang dikerjakan',
   MENUNGGU_KONFIRMASI: 'Menunggu konfirmasi ke pengirim',
@@ -26,7 +28,10 @@ export const TINDAKAN = [
 ] as const;
 export const METODE = ['Surat resmi', 'Email', 'WhatsApp', 'Telepon', 'Tatap muka', 'Sistem/aplikasi', 'Lainnya'] as const;
 export const KATEGORI_IN = ['SURAT', 'PENDUKUNG', 'HASIL', 'DRAF', 'FINAL', 'BUKTI', 'TTD', 'DISPOSISI'] as const;
-export type KategoriDokumen = (typeof KATEGORI_IN)[number];
+/** PARAF hanya untuk surat keluar (pindaian surat yang sudah diparaf pejabat). */
+export type KategoriDokumen = (typeof KATEGORI_IN)[number] | 'PARAF';
+/** Status sebelum surat boleh didisposisikan: dicatat, ditinjau, atau sedang direvisi. */
+export const PRA_DISPOSISI: StatusIn[] = ['DITERIMA', 'MENUNGGU_TINJAUAN', 'PERLU_REVISI'];
 
 export const FINISHED_IN: StatusIn[] = ['SELESAI', 'DIARSIPKAN'];
 export const isFinished = (status: string) => FINISHED_IN.includes(status as StatusIn);
@@ -118,8 +123,8 @@ export function stagesFor(letter: Pick<LetterIn, 'status' | 'diteruskan_at'>, c:
   const done = isFinished(letter.status);
   const stages: Stage[] = [
     { key: 'diterima', label: 'Diterima Tata Usaha', done: true },
-    { key: 'diteruskan', label: 'Diteruskan kepada pimpinan', done: Boolean(letter.diteruskan_at) || c.disp > 0 },
-    { key: 'disposisi', label: 'Didisposisikan', done: c.disp > 0 },
+    { key: 'diteruskan', label: 'Disetujui penaklik', done: Boolean(letter.diteruskan_at) || c.disp > 0 },
+    { key: 'disposisi', label: 'Surat disposisi diserahkan', done: c.disp > 0 },
     { key: 'diterima_pelaksana', label: 'Diterima pelaksana', done: c.accepted > 0 },
     { key: 'diproses', label: 'Dikerjakan', done: c.tasks_started > 0 || done },
     { key: 'tindak_lanjut', label: 'Pekerjaan selesai', done: (c.tasks > 0 && c.tasks_open === 0) || done },
@@ -135,7 +140,7 @@ export interface CompletionCheck { ok: boolean; label: string }
 export function completionChecks(tasks: { status: string }[], outs: { no_agenda: string; status: string }[], confirmations: number) {
   const open = tasks.filter((t) => t.status !== 'DIBATALKAN' && t.status !== 'SELESAI').length;
   // Surat balasan yang dicatat tetapi belum dikirim menahan penyelesaian; yang dibatalkan tidak.
-  const openOuts = outs.filter((o) => o.status === 'DICATAT');
+  const openOuts = outs.filter((o) => !['SELESAI', 'DIKIRIM', 'DIBATALKAN'].includes(o.status));
   const live = tasks.filter((t) => t.status !== 'DIBATALKAN');
   const checks: CompletionCheck[] = [
     { ok: open === 0, label: open ? `Semua tugas selesai (${open} tugas belum selesai)` : live.length ? 'Semua tugas selesai' : 'Tidak ada tugas terbuka' },
@@ -158,9 +163,11 @@ export function letterInAbilities(user: Actor, letter: Pick<LetterIn, 'status'>,
   const finished = isFinished(letter.status);
   const viewer = is(user, 'viewer');
   return {
-    edit: can.manageIn(user) && ['DITERIMA', 'MENUNGGU_DISPOSISI'].includes(letter.status),
-    forward: can.manageIn(user) && letter.status === 'DITERIMA',
-    disposisi: !finished && (can.dispose(user) || holds.length > 0),
+    edit: can.manageIn(user) && ['DITERIMA', 'PERLU_REVISI', 'MENUNGGU_DISPOSISI'].includes(letter.status),
+    /** TU mengajukan surat (baru atau yang sudah direvisi) untuk ditinjau penaklik. */
+    ajukan: can.manageIn(user) && ['DITERIMA', 'PERLU_REVISI'].includes(letter.status),
+    tinjau: can.tinjau(user) && letter.status === 'MENUNGGU_TINJAUAN',
+    disposisi: !finished && !PRA_DISPOSISI.includes(letter.status) && (can.dispose(user) || holds.length > 0),
     terima: holds.some((d) => d.status === 'BARU'),
     tugaskan: !finished && can.assign(user) && (is(user, 'superadmin', 'pimpinan') || holds.length > 0),
     balas: !finished && !viewer && (can.manageIn(user) || is(user, 'pejabat', 'pelaksana') || can.dispose(user)),
@@ -169,6 +176,7 @@ export function letterInAbilities(user: Actor, letter: Pick<LetterIn, 'status'>,
     konfirmasi: !finished && !viewer && (!is(user, 'pelaksana') || tasks.some((t) => t.pic_user_id === user.id)),
     selesaikan: !finished && is(user, 'superadmin', 'tu', 'pimpinan', 'pejabat'),
     arsipkan: letter.status === 'SELESAI' && can.manageIn(user),
+    hapus: is(user, 'superadmin') || (can.manageIn(user) && ['DITERIMA', 'PERLU_REVISI'].includes(letter.status)),
     cetak: can.manageIn(user) || can.dispose(user) || holds.length > 0,
     lacak: is(user, 'superadmin', 'tu', 'pimpinan'),
     aturLacak: is(user, 'superadmin', 'tu'),

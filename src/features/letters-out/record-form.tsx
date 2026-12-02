@@ -7,6 +7,7 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect, Textarea } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { ChoiceRow, Choices, Field } from '@/components/app/form-field';
@@ -23,6 +24,8 @@ export type NomorMode = 'manual' | 'otomatis' | 'nanti' | 'tetap';
 export interface RecordValues {
   nomor_mode: NomorMode; nomor_surat: string; kode_klasifikasi: string; tgl_surat: string; jenis: string; sifat: string;
   perihal: string; tujuan: string; instansi: string; unit_kerja: string; lampiran: string; penandatangan_id: string; catatan: string;
+  /** Hanya TU atau admin saat mencatat surat lama: file yang diunggah adalah surat bertanda tangan, jadi langsung selesai. */
+  sudah_ttd?: boolean;
 }
 
 interface Ocr { fields: Record<string, { value: string; conf: number; review?: boolean }>; quality: { meanConf: number; warnings: string[]; engine?: string }; preview?: string; pages?: number }
@@ -49,9 +52,9 @@ function OcrNote({ ocr, k, optional }: { ocr: Ocr | null; k: string; optional?: 
  * `withFiles`: tampilkan pindaian surat bertanda tangan, yang juga dapat dibaca otomatis (OCR atau Gemini AI) untuk
  * mengisi nomor, tanggal, perihal, tujuan, jenis, sifat, lampiran, klasifikasi, dan penanda tangan.
  */
-export function RecordForm({ initial, existingNomor, withFiles, pending, submitLabel, onSubmit, cancel }: {
-  initial: RecordValues; existingNomor?: string | null; withFiles: boolean; pending: boolean; submitLabel: string;
-  onSubmit: (v: RecordValues, files: File[]) => void; cancel?: React.ReactNode;
+export function RecordForm({ initial, existingNomor, withFiles, allowSudahTtd, fileTitle, pending, submitLabel, onSubmit, cancel, extra }: {
+  initial: RecordValues; existingNomor?: string | null; withFiles: boolean; allowSudahTtd?: boolean; fileTitle?: string; pending: boolean; submitLabel: string;
+  onSubmit: (v: RecordValues, files: File[]) => void; cancel?: React.ReactNode; extra?: React.ReactNode;
 }) {
   const [f, setF] = useState(initial);
   const [files, setFiles] = useState<File[]>([]);
@@ -107,6 +110,8 @@ export function RecordForm({ initial, existingNomor, withFiles, pending, submitL
     if (!f.tujuan.trim()) e.tujuan = 'Tujuan surat wajib diisi.';
     if (!f.tgl_surat) e.tgl_surat = 'Tanggal surat wajib diisi.';
     if (f.nomor_mode === 'manual' && !f.nomor_surat.trim()) e.nomor_surat = 'Tulis nomor surat seperti yang tertera di surat.';
+    if (f.sudah_ttd && f.nomor_mode === 'nanti') e.nomor_surat = 'Surat yang sudah ditandatangani harus bernomor.';
+    if (f.sudah_ttd && !files.length) e.sudah_ttd = 'Unggah pindaian surat yang sudah ditandatangani.';
     setErrs(e);
     if (Object.keys(e).length) toast.error('Ada isian yang perlu dilengkapi. Lihat tulisan merah.');
     return Object.keys(e).length === 0;
@@ -124,13 +129,13 @@ export function RecordForm({ initial, existingNomor, withFiles, pending, submitL
         <Card><CardContent className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 flex-col gap-1">
-              <h2 className="text-base font-bold">Pindaian surat yang sudah ditandatangani</h2>
-              <p className="text-sm text-muted-foreground">Pilih pindaiannya, lalu sistem mengisi formulir dari halaman pertama: nomor, tanggal, perihal, tujuan, jenis, sifat, lampiran, dan penanda tangan.</p>
+              <h2 className="text-base font-bold">{fileTitle || (f.sudah_ttd ? 'Pindaian surat yang sudah ditandatangani' : 'Draf surat')}</h2>
+              <p className="text-sm text-muted-foreground">Pilih berkas suratnya (PDF atau foto), lalu sistem mengisi formulir dari halaman pertama: nomor, tanggal, perihal, tujuan, jenis, sifat, lampiran, dan penanda tangan.</p>
             </div>
             {ocr && <Badge tone={ocr.quality.engine === 'gemini' ? 'yellow' : 'neutral'} className="shrink-0">{ocr.quality.engine === 'gemini' ? 'Dibaca dengan Gemini AI' : 'Dibaca dengan pembaca bawaan'}</Badge>}
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button type="button" onClick={() => scanInput.current?.click()} disabled={reading}><ScanTextIcon aria-hidden /> {reading ? 'Sedang membaca…' : 'Pilih pindaian dan isi otomatis'}</Button>
+            <Button type="button" onClick={() => scanInput.current?.click()} disabled={reading}><ScanTextIcon aria-hidden /> {reading ? 'Sedang membaca…' : 'Pilih berkas dan isi otomatis'}</Button>
           </div>
           <input ref={scanInput} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => readScan(e.target.files?.[0])} />
           {reading && <Loading label="Membaca halaman pertama… biasanya 5 sampai 15 detik." rows={2} />}
@@ -143,7 +148,14 @@ export function RecordForm({ initial, existingNomor, withFiles, pending, submitL
               </div>
             </div>
           )}
-          <FilePicker files={files} onChange={setFiles} accept=".pdf,.png,.jpg,.jpeg" label="Tambah file lain" hint="PDF atau foto. Boleh menyusul, tetapi wajib ada sebelum pengiriman dicatat." />
+          <FilePicker files={files} onChange={setFiles} accept=".pdf,.png,.jpg,.jpeg" label="Tambah file lain" hint="PDF, Word, atau foto. Boleh menyusul, tetapi penaklik baru dapat menyetujui setelah draf diunggah." />
+          {allowSudahTtd && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-border px-3 text-sm">
+              <Checkbox checked={Boolean(f.sudah_ttd)} onCheckedChange={(c) => setF((s) => ({ ...s, sudah_ttd: c === true }))} />
+              <span><span className="font-semibold">Surat ini sudah ditandatangani</span><span className="block text-muted-foreground">Untuk mencatat surat lama: file di atas dianggap surat bertanda tangan dan statusnya langsung selesai. Nomor surat wajib diisi.</span></span>
+            </label>
+          )}
+          {errs.sudah_ttd && <p className="text-sm font-medium text-late" role="alert">{errs.sudah_ttd}</p>}
         </CardContent></Card>
       )}
       <Card><CardContent className="grid gap-4 sm:grid-cols-2">
@@ -156,7 +168,7 @@ export function RecordForm({ initial, existingNomor, withFiles, pending, submitL
         </Choices>
         {f.nomor_mode === 'manual' && <Field label="Nomor surat" required error={errs.nomor_surat}>{(p) => <><Input {...p} value={f.nomor_surat} onChange={set('nomor_surat')} /><OcrNote ocr={ocr} k="nomor_surat" /></>}</Field>}
         <KlasifikasiField className={f.nomor_mode === 'manual' ? '' : 'sm:col-span-2'} value={f.kode_klasifikasi} onChange={(v) => setF((s) => ({ ...s, kode_klasifikasi: v }))}
-          hint={f.nomor_mode === 'otomatis' ? `Mengisi {kode} pada pola. Kosong: ${pola?.kode_default || 'kode bawaan kantor'}.` : 'Kode di nomor surat, mis. PK.00.00. Terisi sendiri bila tertulis di nomor.'} />
+          hint={f.nomor_mode === 'otomatis' ? `Mengisi {klasifikasi} pada pola. Kosong: ${pola?.kode_default || 'kode bawaan kantor'}.` : 'Kode di nomor surat, mis. PK.00.00. Terisi sendiri bila tertulis di nomor.'} />
         <Field className="sm:col-span-2" label="Perihal" required error={errs.perihal}>{(p) => <><Textarea {...p} rows={2} value={f.perihal} onChange={set('perihal')} /><OcrNote ocr={ocr} k="perihal" /></>}</Field>
         <Field className="sm:col-span-2" label="Ditujukan kepada" required error={errs.tujuan} hint="Jabatan atau nama penerima, mis. Kepala Satuan Pendidikan.">{(p) => <><Input {...p} value={f.tujuan} onChange={set('tujuan')} /><OcrNote ocr={ocr} k="tujuan" /></>}</Field>
         <InstansiUnitFields instansiLabel="Instansi tujuan" unitLabel="Unit kerja tujuan" instansi={f.instansi} unit={f.unit_kerja}
@@ -175,6 +187,7 @@ export function RecordForm({ initial, existingNomor, withFiles, pending, submitL
         </Field>
         <Field className="sm:col-span-2" label="Catatan">{(p) => <Input {...p} value={f.catatan} onChange={set('catatan')} />}</Field>
       </CardContent></Card>
+      {extra}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         {cancel}
         <Button type="submit" disabled={pending || reading}>{pending ? 'Menyimpan…' : submitLabel}</Button>
@@ -184,4 +197,4 @@ export function RecordForm({ initial, existingNomor, withFiles, pending, submitL
 }
 
 /** Isian formulir sebagai badan permintaan API. */
-export const recordBody = (v: RecordValues) => ({ ...v, penandatangan_id: v.penandatangan_id ? Number(v.penandatangan_id) : null });
+export const recordBody = (v: RecordValues) => ({ ...v, sudah_ttd: v.sudah_ttd ? true : undefined, penandatangan_id: v.penandatangan_id ? Number(v.penandatangan_id) : null });

@@ -49,7 +49,7 @@ interface ImportResult { results: { baris: number; ok: boolean; error?: string }
  * Impor dari Excel: unduh contoh file, isi, unggah. Setiap baris diproses sendiri;
  * hasilnya dirangkum dan baris yang gagal disebut nomor dan alasannya.
  */
-export function ImportButton({ path, title, desc, keys, fields }: { path: string; title: string; desc: string; keys: string[]; fields?: Record<string, string> }) {
+export function ImportButton({ path, title, desc, keys, fields, label = 'Impor' }: { path: string; title: string; desc: string; keys: string[]; fields?: Record<string, string>; label?: string }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
@@ -69,7 +69,7 @@ export function ImportButton({ path, title, desc, keys, fields }: { path: string
   };
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}><UploadIcon aria-hidden /> Impor</Button>
+      <Button variant="outline" onClick={() => setOpen(true)}><UploadIcon aria-hidden /> {label}</Button>
       {open && (
         <Dialog open onOpenChange={(o) => !o && close()}>
           <DialogContent>

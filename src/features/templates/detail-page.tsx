@@ -1,5 +1,7 @@
 'use client';
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { DeleteDialog } from '@/components/app/delete-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -22,12 +24,13 @@ import { api } from '@/lib/api-client';
 import { fmtDateTime } from '@/lib/format';
 
 type Version = TemplateDetail['versions'][number];
-type Open = { kind: 'edit' } | { kind: 'upload' } | { kind: 'fields'; v: Version } | { kind: 'preview'; v: Version } | { kind: 'activate'; v: Version } | null;
+type Open = { kind: 'edit' } | { kind: 'delete' } | { kind: 'upload' } | { kind: 'fields'; v: Version } | { kind: 'preview'; v: Version } | { kind: 'activate'; v: Version } | null;
 
 const TYPE_LABEL: Record<Exclude<TemplateField['type'], 'table'>, string> = { text: 'Satu baris', textarea: 'Beberapa baris', rich: 'Teks kaya (tabel, daftar)', date: 'Tanggal' };
 
 export function TemplateDetailPage({ id }: { id: string }) {
   const q = useTemplate(id);
+  const router = useRouter();
   const [open, setOpen] = useState<Open>(null);
   const close = () => setOpen(null);
   return (
@@ -39,6 +42,7 @@ export function TemplateDetailPage({ id }: { id: string }) {
               intro={`${t.jenis}. ${t.aktif ? 'Dapat dipilih di halaman Buat Surat.' : 'Tidak dipakai: tidak muncul di halaman Buat Surat.'}`}>
               <Button onClick={() => setOpen({ kind: 'upload' })}>Unggah Versi Baru</Button>
               <Button variant="outline" onClick={() => setOpen({ kind: 'edit' })}>Ubah Keterangan</Button>
+              <Button variant="destructive" onClick={() => setOpen({ kind: 'delete' })}>Hapus Template</Button>
             </PageHeader>
             <Section title="Versi template" intro="Hanya satu versi yang dipakai untuk surat baru. Versi lama tetap tersimpan dan dapat dipakai lagi.">
               <ol className="flex flex-col gap-3">
@@ -61,6 +65,8 @@ export function TemplateDetailPage({ id }: { id: string }) {
               </ol>
             </Section>
             {open?.kind === 'edit' && <EditDialog t={t} onClose={close} />}
+            {open?.kind === 'delete' && <DeleteDialog open onOpenChange={(o) => !o && close()} title={`Hapus template ${t.nama}?`} path={`/templates/${t.id}`} keys={['template', 'templates']} success="Template sudah dihapus."
+              description="Template beserta semua versinya dihapus. Bila sudah ada surat yang dibuat darinya, cukup nonaktifkan lewat Ubah Keterangan." onDone={() => router.push('/buat-surat/template')} />}
             {open?.kind === 'upload' && <UploadDialog id={t.id} onClose={close} />}
             {open?.kind === 'fields' && <FieldsDialog id={t.id} v={open.v} onClose={close} />}
             {open?.kind === 'preview' && <PreviewDialog id={t.id} v={open.v} onClose={close} />}

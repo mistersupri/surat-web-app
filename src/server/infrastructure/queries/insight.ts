@@ -14,7 +14,8 @@ export const insightQueries = (db: Db): InsightQueries => ({
     return (await db.one(
       `SELECT
          count(*) FILTER (WHERE EXTRACT(YEAR FROM li.tgl_diterima)=$1) AS masuk_tahun_ini,
-         count(*) FILTER (WHERE li.status='DITERIMA') AS belum_diteruskan,
+         count(*) FILTER (WHERE li.status IN ('DITERIMA','PERLU_REVISI')) AS belum_diteruskan,
+         count(*) FILTER (WHERE li.status='MENUNGGU_TINJAUAN') AS menunggu_tinjauan,
          count(*) FILTER (WHERE li.status='MENUNGGU_DISPOSISI') AS menunggu_disposisi,
          count(*) FILTER (WHERE li.status IN ('DIDISPOSISIKAN','SEDANG_DIPROSES','MENUNGGU_PERSETUJUAN')) AS diproses,
          count(*) FILTER (WHERE li.status='MENUNGGU_KONFIRMASI') AS menunggu_konfirmasi,
@@ -29,25 +30,30 @@ export const insightQueries = (db: Db): InsightQueries => ({
   async countsOut(actor, year) {
     const vis = visibleLettersOut(actor, 'lo', 1);
     return (await db.one(
-      `SELECT count(*) FILTER (WHERE lo.status='DICATAT') AS belum_dikirim,
-              count(*) FILTER (WHERE lo.status='DICATAT' AND lo.nomor_surat IS NULL) AS belum_bernomor,
-              count(*) FILTER (WHERE lo.status='DICATAT' AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.letter_out_id=lo.id AND a.kategori='TTD')) AS belum_dipindai,
+      `SELECT count(*) FILTER (WHERE lo.status='SELESAI') AS belum_dikirim,
+              count(*) FILTER (WHERE lo.status IN ('MENUNGGU_TTD','SELESAI') AND lo.nomor_surat IS NULL) AS belum_bernomor,
+              count(*) FILTER (WHERE lo.status='MENUNGGU_TTD') AS belum_dipindai,
+              count(*) FILTER (WHERE lo.status IN ('DICATAT','REVISI_PENAKLIK','PEMERIKSAAN_PEJABAT','REVISI_PEJABAT','MENUNGGU_TTD')) AS dalam_proses,
+              count(*) FILTER (WHERE lo.status='DICATAT') AS menunggu_penaklik,
+              count(*) FILTER (WHERE lo.status='PEMERIKSAAN_PEJABAT') AS menunggu_paraf,
+              count(*) FILTER (WHERE lo.status='MENUNGGU_TTD') AS menunggu_ttd,
+              count(*) FILTER (WHERE lo.status IN ('REVISI_PENAKLIK','REVISI_PEJABAT')) AS perlu_revisi,
               count(*) FILTER (WHERE EXTRACT(YEAR FROM lo.created_at)=$1) AS keluar_tahun_ini
          FROM letters_out lo WHERE ${vis.sql}`, [year, ...vis.params],
     ))!;
   },
   awaitingDisposition: () => db.all(`SELECT li.id,li.no_agenda,li.perihal,li.asal,li.sifat,li.prioritas,li.tgl_diterima FROM letters_in li
-                                      WHERE li.status='MENUNGGU_DISPOSISI' ORDER BY li.tgl_diterima, li.id LIMIT 12`) as never,
+                                      WHERE li.status='MENUNGGU_DISPOSISI' AND li.deleted_at IS NULL ORDER BY li.tgl_diterima, li.id LIMIT 12`) as never,
   tasksNeedingAttention: () => db.all(
     `SELECT t.id,t.judul,t.deadline,t.status,p.nama AS pic_nama,li.no_agenda,(t.deadline < current_date) AS terlambat
        FROM tasks t JOIN users p ON p.id=t.pic_user_id JOIN letters_in li ON li.id=t.letter_in_id
-      WHERE t.${OPEN_TASK} AND t.deadline <= current_date + 2 ORDER BY t.deadline LIMIT 8`,
+      WHERE li.deleted_at IS NULL AND t.${OPEN_TASK} AND t.deadline <= current_date + 2 ORDER BY t.deadline LIMIT 8`,
   ) as never,
   async monthly(year) {
     const toMap = (rows: { m: number; n: number }[]) => Object.fromEntries(rows.map((x) => [x.m, x.n]));
     return {
-      masuk: toMap(await db.all(`SELECT EXTRACT(MONTH FROM tgl_diterima)::int AS m, count(*) AS n FROM letters_in WHERE EXTRACT(YEAR FROM tgl_diterima)=$1 GROUP BY 1`, [year])),
-      selesai: toMap(await db.all(`SELECT EXTRACT(MONTH FROM selesai_at)::int AS m, count(*) AS n FROM letters_in WHERE selesai_at IS NOT NULL AND EXTRACT(YEAR FROM selesai_at)=$1 GROUP BY 1`, [year])),
+      masuk: toMap(await db.all(`SELECT EXTRACT(MONTH FROM tgl_diterima)::int AS m, count(*) AS n FROM letters_in WHERE deleted_at IS NULL AND EXTRACT(YEAR FROM tgl_diterima)=$1 GROUP BY 1`, [year])),
+      selesai: toMap(await db.all(`SELECT EXTRACT(MONTH FROM selesai_at)::int AS m, count(*) AS n FROM letters_in WHERE deleted_at IS NULL AND selesai_at IS NOT NULL AND EXTRACT(YEAR FROM selesai_at)=$1 GROUP BY 1`, [year])),
     };
   },
   perUnit: () => db.all(
@@ -56,11 +62,14 @@ export const insightQueries = (db: Db): InsightQueries => ({
       WHERE d.status <> 'DIKEMBALIKAN' GROUP BY 1 ORDER BY 2 DESC LIMIT 8`,
   ),
   averageDaysToFinish: async () => {
-    const v = (await db.one<{ d: string | null }>(`SELECT round(avg(EXTRACT(EPOCH FROM (selesai_at - created_at))/86400)::numeric, 1) AS d FROM letters_in WHERE selesai_at IS NOT NULL`))!.d;
+    const v = (await db.one<{ d: string | null }>(`SELECT round(avg(EXTRACT(EPOCH FROM (selesai_at - created_at))/86400)::numeric, 1) AS d FROM letters_in WHERE deleted_at IS NULL AND selesai_at IS NOT NULL`))!.d;
     return v == null ? null : Number(v);
   },
-  notForwarded: () => db.all(`SELECT li.id,li.no_agenda,li.perihal,li.asal,li.tgl_diterima FROM letters_in li WHERE li.status='DITERIMA' ORDER BY li.id LIMIT 12`) as never,
-  lastNumber: () => db.one('SELECT nomor_surat, no_agenda, id FROM letters_out WHERE nomor_surat IS NOT NULL ORDER BY id DESC LIMIT 1'),
+  awaitingReview: () => db.all(`(SELECT 'masuk' AS arah, li.id, li.no_agenda, li.perihal, li.asal AS pihak, li.tgl_diterima AS tanggal FROM letters_in li WHERE li.status='MENUNGGU_TINJAUAN' AND li.deleted_at IS NULL)
+      UNION ALL (SELECT 'keluar', lo.id, lo.no_agenda, lo.perihal, lo.tujuan, lo.tgl_surat FROM letters_out lo WHERE lo.status='DICATAT' AND lo.deleted_at IS NULL)
+      ORDER BY tanggal, id LIMIT 12`) as never,
+  notForwarded: () => db.all(`SELECT li.id,li.no_agenda,li.perihal,li.asal,li.tgl_diterima FROM letters_in li WHERE li.status IN ('DITERIMA','PERLU_REVISI') AND li.deleted_at IS NULL ORDER BY li.id LIMIT 12`) as never,
+  lastNumber: () => db.one('SELECT nomor_surat, no_agenda, id FROM letters_out WHERE deleted_at IS NULL AND nomor_surat IS NOT NULL ORDER BY id DESC LIMIT 1'),
   myTaskCounts: async (userId) => (await db.one(
     `SELECT
        count(*) FILTER (WHERE status IN ('BELUM_DIMULAI','DITERIMA')) AS belum,
@@ -171,15 +180,15 @@ export const insightQueries = (db: Db): InsightQueries => ({
     }
     const parts: string[] = [];
     if (withIn) parts.push(`SELECT 'masuk' AS arah, li.id, li.no_agenda, li.no_surat AS nomor, li.perihal, concat_ws(', ', li.asal, li.unit_kerja, li.instansi) AS pihak,
-        li.tgl_diterima AS tanggal, li.jenis, li.kode_klasifikasi, li.sifat, li.status, (SELECT count(*)::int FROM attachments a WHERE a.letter_in_id=li.id) AS dokumen
+        li.tgl_diterima AS tanggal, li.created_at AS dibuat, li.jenis, li.kode_klasifikasi, li.sifat, li.status, (SELECT count(*)::int FROM attachments a WHERE a.letter_in_id=li.id) AS dokumen
       FROM letters_in li WHERE ${inW.sql}`);
     if (f.arah !== 'masuk') parts.push(`SELECT 'keluar' AS arah, lo.id, lo.no_agenda, lo.nomor_surat AS nomor, lo.perihal, concat_ws(', ', lo.tujuan, lo.unit_kerja, lo.instansi) AS pihak,
-        lo.tgl_surat AS tanggal, lo.jenis, lo.kode_klasifikasi, lo.sifat, lo.status, (SELECT count(*)::int FROM attachments a WHERE a.letter_out_id=lo.id) AS dokumen
+        lo.tgl_surat AS tanggal, lo.created_at AS dibuat, lo.jenis, lo.kode_klasifikasi, lo.sifat, lo.status, (SELECT count(*)::int FROM attachments a WHERE a.letter_out_id=lo.id) AS dokumen
       FROM letters_out lo WHERE ${outW.sql}`);
     // Surat keluar memakai parameter gabungan (masuk + keluar); bila hanya surat masuk, cukup parameter masuk.
     const params = f.arah === 'masuk' ? inW.params : outW.params;
     const union = parts.join(' UNION ALL ');
-    const pg = pageParams(q, { sorts: { tanggal: 'tanggal', perihal: 'perihal', nomor: 'nomor' }, defaultSort: 'tanggal' });
+    const pg = pageParams(q, { sorts: { tanggal: 'tanggal', perihal: 'perihal', nomor: 'nomor', dibuat: 'dibuat', jenis: 'jenis' }, defaultSort: 'dibuat' });
     const items = await db.all(`SELECT * FROM (${union}) x ORDER BY ${pg.orderBy}, id DESC LIMIT ${pg.limit} OFFSET ${pg.offset}`, params);
     const total = (await db.one<{ n: number }>(`SELECT count(*)::int AS n FROM (${union}) x`, params))!.n;
     return { items: items as never, total, page: pg.page, pageSize: pg.pageSize };

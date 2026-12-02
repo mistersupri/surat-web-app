@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,10 +19,11 @@ import { can as roleCan, type PublicUser } from '@/domain/roles';
 import { api } from '@/lib/api-client';
 import { fmtDate, fmtDateTime } from '@/lib/format';
 import { KEYS, useLetterIn, type DispositionView, type LetterInDetail } from './api';
-import { ConfirmDialog, DisposeDialog, EditDialog, FinishDialog, QrDialog, ReturnDialog, TaskDialog, TrackDialog, UploadDialog } from './dialogs';
+import { ConfirmDialog, DisposeDialog, EditDialog, FinishDialog, QrDialog, ReturnDialog, ReviewDialog, TaskDialog, TrackDialog, UploadDialog } from './dialogs';
+import { DeleteDialog } from '@/components/app/delete-dialog';
 
-type DialogKey = 'dispose' | 'forwardDisp' | 'return' | 'task' | 'upload' | 'confirm' | 'finish' | 'edit' | 'qr' | 'track';
-type Run = { forward: () => void; accept: (id: number) => void; archive: () => void; open: (k: DialogKey, disp?: DispositionView) => void };
+type DialogKey = 'dispose' | 'forwardDisp' | 'return' | 'task' | 'upload' | 'uploadDisp' | 'confirm' | 'finish' | 'edit' | 'qr' | 'track' | 'review' | 'delete';
+type Run = { submit: () => void; accept: (id: number) => void; archive: () => void; open: (k: DialogKey, disp?: DispositionView) => void };
 
 /** Apa yang perlu dilakukan pengguna ini sekarang pada surat ini. */
 function nextStep(d: LetterInDetail, user: PublicUser, run: Run): NextStepInfo {
@@ -30,14 +32,18 @@ function nextStep(d: LetterInDetail, user: PublicUser, run: Run): NextStepInfo {
   const open = d.tasks.filter((t) => !['SELESAI', 'DIBATALKAN'].includes(t.status));
   const mine = open.filter((t) => t.pic_user_id === user.id);
   const myNew = d.dispositions.find((x) => d.holds.includes(x.id) && x.status === 'BARU');
-  const leader = ['pimpinan', 'superadmin'].includes(user.role);
+  const hasDisposisi = d.attachments.some((a) => a.kategori === 'DISPOSISI');
   if (l.status === 'DIARSIPKAN') return { quiet: true, title: 'Surat ini sudah diarsipkan', desc: 'Semua dokumen dan riwayatnya tetap dapat dibuka di bawah.' };
   if (l.status === 'SELESAI') return can.arsipkan
     ? { title: 'Surat sudah selesai. Simpan ke arsip.', desc: 'Surat akan tersusun di Arsip menurut tahun dan bulan.', primary: { label: 'Simpan ke Arsip', onClick: run.archive } }
     : { quiet: true, title: 'Surat ini sudah selesai', desc: 'Tata Usaha akan menyimpannya ke arsip.' };
-  if (can.forward) return { title: 'Teruskan surat ini ke pimpinan', desc: 'Surat sudah dicatat. Pimpinan perlu memberi disposisi (arahan).', primary: { label: 'Teruskan ke Pimpinan', onClick: run.forward } };
+  if (l.status === 'PERLU_REVISI' && can.edit) return { title: 'Surat perlu direvisi', desc: l.catatan_revisi ? `Catatan penaklik: "${l.catatan_revisi}". Perbaiki data, unggah berkas revisi, lalu ajukan kembali.` : 'Penaklik meminta revisi. Perbaiki data, unggah berkas revisi, lalu ajukan kembali.', primary: { label: 'Revisi Surat', onClick: () => run.open('edit') } };
+  if (can.ajukan) return { title: 'Ajukan surat ini untuk ditinjau', desc: 'Surat sudah dicatat. Penaklik akan meninjau dan menyetujuinya, atau meminta revisi.', primary: { label: 'Ajukan untuk Ditinjau', onClick: run.submit } };
+  if (can.tinjau) return { title: 'Surat ini menunggu tinjauan Anda', desc: 'Setujui agar dibuatkan surat disposisi, atau minta revisi dengan catatan.', primary: { label: 'Tinjau Surat', onClick: () => run.open('review') } };
+  if (l.status === 'MENUNGGU_TINJAUAN') return { quiet: true, title: 'Menunggu tinjauan penaklik', desc: 'Surat sudah diajukan. Tidak ada yang perlu Anda lakukan sekarang.' };
   if (can.terima && myNew) return { title: 'Anda menerima disposisi baru', desc: `Dari ${myNew.dari_nama}: "${myNew.instruksi}". Tekan tombol untuk menyatakan Anda sudah menerimanya.`, primary: { label: 'Terima Disposisi', onClick: () => run.accept(myNew.id) } };
-  if (l.status === 'MENUNGGU_DISPOSISI' && can.disposisi && leader) return { title: 'Surat ini menunggu disposisi Anda', desc: 'Pilih siapa yang mengerjakan, apa yang harus dilakukan, dan kapan harus selesai.', primary: { label: 'Beri Disposisi', onClick: () => run.open('dispose') } };
+  if (l.status === 'MENUNGGU_DISPOSISI' && can.disposisi && !hasDisposisi) return { title: 'Buat dan unggah surat disposisi', desc: 'Surat sudah disetujui. Cetak lembar disposisi, minta ditandatangani, lalu unggah pindaiannya. Bila ada revisi, unggah versi barunya.', primary: { label: 'Unggah Surat Disposisi', onClick: () => run.open('uploadDisp') } };
+  if (l.status === 'MENUNGGU_DISPOSISI' && can.disposisi) return { title: 'Serahkan surat disposisi kepada pejabat atau koordinator', desc: 'Surat disposisi sudah diunggah. Catat siapa penerimanya, apa yang harus dilakukan, dan batas waktunya.', primary: { label: 'Serahkan Disposisi', onClick: () => run.open('dispose') } };
   if (mine.length) return { title: `Anda sedang mengerjakan ${mine.length} tugas dari surat ini`, desc: `Batas waktu terdekat ${fmtDate(mine.map((t) => t.deadline || '').filter(Boolean).sort()[0])}.`, primary: { label: 'Buka Tugas Saya', href: `/tugas/${mine[0].id}` } };
   if (can.tugaskan && d.tasks.length === 0 && d.holds.length > 0) return { title: 'Bagikan pekerjaan ke pegawai', desc: 'Tentukan siapa yang mengerjakan dan batas waktunya.', primary: { label: 'Tugaskan Pegawai', onClick: () => run.open('task') } };
   if (can.selesaikan && d.syarat.ok) return { title: 'Semua syarat sudah terpenuhi', desc: 'Tugas selesai, balasan terkirim, dan pengirim sudah dikabari.', primary: { label: 'Nyatakan Surat Selesai', onClick: () => run.open('finish') } };
@@ -52,31 +58,36 @@ function position(d: LetterInDetail) {
   const l = d.letter;
   if (l.status === 'SELESAI') return 'Selesai';
   if (l.status === 'DIARSIPKAN') return 'Arsip';
-  if (l.status === 'DITERIMA') return 'Tata Usaha';
-  if (l.status === 'MENUNGGU_DISPOSISI') return 'Pimpinan';
+  if (l.status === 'DITERIMA' || l.status === 'PERLU_REVISI') return 'Tata Usaha';
+  if (l.status === 'MENUNGGU_TINJAUAN') return 'Penaklik';
+  if (l.status === 'MENUNGGU_DISPOSISI') return 'Tata Usaha (surat disposisi)';
   return [...new Set(d.dispositions.filter((x) => ['BARU', 'DITERIMA'].includes(x.status)).map((x) => x.ke_nama || x.ke_unit))].join(', ') || '-';
 }
 
 function Detail({ d }: { d: LetterInDetail }) {
   const user = useUser();
+  const router = useRouter();
   const l = d.letter;
   const can = d.can;
   const [dlg, setDlg] = useState<DialogKey | null>(null);
   const [disp, setDisp] = useState<DispositionView | undefined>();
   const open = (k: DialogKey, x?: DispositionView) => { setDisp(x); setDlg(k); };
   const close = (o: boolean) => { if (!o) setDlg(null); };
-  const forward = useAction(() => api.post(`/letters-in/${l.id}/teruskan`), { success: 'Surat sudah diteruskan ke pimpinan.', keys: KEYS });
+  const submit = useAction(() => api.post(`/letters-in/${l.id}/teruskan`), { success: 'Surat sudah diajukan kepada penaklik untuk ditinjau.', keys: KEYS });
   const accept = useAction((id: number) => api.post(`/dispositions/${id}/terima`), { success: 'Disposisi sudah Anda terima.', keys: KEYS });
   const archive = useAction(() => api.post(`/letters-in/${l.id}/arsipkan`), { success: 'Surat sudah disimpan ke arsip.', keys: KEYS });
-  const busy = forward.isPending || accept.isPending || archive.isPending;
-  const step = nextStep(d, user, { forward: () => forward.mutate(), accept: (id) => accept.mutate(id), archive: () => archive.mutate(), open });
+  const busy = submit.isPending || accept.isPending || archive.isPending;
+  const step = nextStep(d, user, { submit: () => submit.mutate(), accept: (id) => accept.mutate(id), archive: () => archive.mutate(), open });
   const myDisp = d.dispositions.filter((x) => d.holds.includes(x.id) && ['BARU', 'DITERIMA'].includes(x.status));
   const fwdTarget = myDisp.find((x) => x.status === 'DITERIMA');
-  const leaderWaiting = l.status === 'MENUNGGU_DISPOSISI' && ['pimpinan', 'superadmin'].includes(user.role);
+  const leaderWaiting = l.status === 'MENUNGGU_DISPOSISI';
   const title = step.primary?.label;
   const others = [
     can.disposisi && fwdTarget && { label: 'Teruskan Disposisi', desc: 'Teruskan disposisi yang Anda terima ke pejabat atau pegawai lain.', onClick: () => open('forwardDisp', fwdTarget) },
-    can.disposisi && !fwdTarget && !leaderWaiting && { label: 'Beri Disposisi', desc: 'Kirim arahan kepada unit kerja atau orang tertentu.', onClick: () => open('dispose') },
+    can.disposisi && !fwdTarget && !leaderWaiting && { label: 'Serahkan Disposisi', desc: 'Kirim arahan kepada unit kerja atau orang tertentu.', onClick: () => open('dispose') },
+    can.disposisi && leaderWaiting && { label: 'Unggah Surat Disposisi', desc: 'Unggah pindaian surat disposisi, atau versi revisinya.', onClick: () => open('uploadDisp') },
+    can.tinjau && { label: 'Tinjau Surat', desc: 'Setujui atau minta revisi.', onClick: () => open('review') },
+    can.ajukan && { label: 'Ajukan untuk Ditinjau', desc: 'Kirim surat ke penaklik.', onClick: () => submit.mutate() },
     can.tugaskan && { label: 'Tugaskan Pegawai', desc: 'Bagikan pekerjaan dengan batas waktu yang jelas.', onClick: () => open('task') },
     can.balas && { label: 'Buat Surat Balasan', desc: 'Susun surat dari template, sudah terisi dari surat ini.', href: `/buat-surat?dari=${l.id}` },
     can.balas && { label: 'Catat Surat Balasan', desc: 'Catat surat balasan yang sudah ditandatangani.', href: `/surat-keluar/baru?dari=${l.id}` },
@@ -88,6 +99,7 @@ function Detail({ d }: { d: LetterInDetail }) {
     can.cetak && { label: 'Cetak Lembar Disposisi', desc: 'Lembar disposisi kertas untuk map surat.', href: `/surat-masuk/${l.id}/cetak` },
     roleCan.manageIn(user) && { label: 'Tanda Terima dan Kode Lacak', desc: 'Bukti terima untuk pengirim beserta QR pelacakan.', href: `/surat-masuk/${l.id}/tanda-terima` },
     { label: 'Lihat Kode QR', desc: 'Kode untuk ditempel di map surat.', onClick: () => open('qr') },
+    can.hapus && { label: 'Pindahkan ke Tempat Sampah', desc: 'Surat disembunyikan dan dapat dipulihkan.', onClick: () => open('delete'), danger: true },
     can.lacak && { label: 'Pelacakan oleh Pengirim', desc: 'Kode agar pengirim bisa melihat tahapan surat.', onClick: () => open('track') },
   ].filter((x): x is NonNullable<typeof x> & { label: string; desc: string } => Boolean(x)).filter((x) => x.label !== title);
 
@@ -107,8 +119,8 @@ function Detail({ d }: { d: LetterInDetail }) {
         <div className="flex min-w-0 flex-col gap-6">
           <NextStep step={step} busy={busy} />
 
-          <Section title={`Disposisi (${d.dispositions.length})`} intro="Arahan pimpinan: siapa mengerjakan dan apa yang harus dilakukan." id="disposisi">
-            {d.dispositions.length === 0 ? <Empty compact title="Belum ada disposisi" text="Disposisi dari pimpinan akan tampil di sini." /> : (
+          <Section title={`Disposisi (${d.dispositions.length})`} intro="Surat disposisi yang diserahkan kepada pejabat atau koordinator: siapa mengerjakan dan apa yang harus dilakukan." id="disposisi">
+            {d.dispositions.length === 0 ? <Empty compact title="Belum ada disposisi" text="Surat disposisi yang diserahkan akan tampil di sini." /> : (
               <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
                 {d.dispositions.map((x) => (
                   <li key={x.id} className="flex flex-col gap-2 px-4 py-3">
@@ -197,6 +209,10 @@ function Detail({ d }: { d: LetterInDetail }) {
       {dlg === 'return' && disp && <ReturnDialog open onOpenChange={close} disp={disp} />}
       {dlg === 'task' && <TaskDialog open onOpenChange={close} data={d} />}
       {dlg === 'upload' && <UploadDialog open onOpenChange={close} data={d} />}
+      {dlg === 'uploadDisp' && <UploadDialog open onOpenChange={close} data={d} initial="DISPOSISI" />}
+      {dlg === 'review' && <ReviewDialog open onOpenChange={close} data={d} />}
+      {dlg === 'delete' && <DeleteDialog open onOpenChange={close} title="Pindahkan surat ke tempat sampah?" withReason path={`/letters-in/${l.id}`} keys={['letters-in', 'letter', 'dashboard', 'arsip']} success="Surat dipindahkan ke tempat sampah." confirmLabel="Pindahkan ke Tempat Sampah"
+        description="Surat hilang dari daftar, arsip, dan pencarian, tetapi dokumen dan riwayatnya tetap utuh. Tata Usaha atau admin dapat memulihkannya dari Tempat Sampah." onDone={() => router.push('/surat-masuk')} />}
       {dlg === 'confirm' && <ConfirmDialog open onOpenChange={close} data={d} />}
       {dlg === 'finish' && <FinishDialog open onOpenChange={close} data={d} />}
       {dlg === 'edit' && <EditDialog open onOpenChange={close} data={d} />}

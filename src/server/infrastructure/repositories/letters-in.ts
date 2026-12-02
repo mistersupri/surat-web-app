@@ -8,7 +8,7 @@ export const lettersInRepo = (db: Db): LettersInRepo => ({
     const vis = visibleLettersIn(actor, 'li', 1);
     return db.one<LetterIn>(`SELECT li.* FROM letters_in li WHERE li.id=$1 AND ${vis.sql}`, [id, ...vis.params]);
   },
-  exists: async (id) => Boolean(await db.one('SELECT 1 FROM letters_in WHERE id=$1', [id])),
+  exists: async (id) => Boolean(await db.one('SELECT 1 FROM letters_in WHERE id=$1 AND deleted_at IS NULL', [id])),
   async isVisibleTo(user, id) {
     const vis = visibleLettersIn(user, 'li', 1);
     return Boolean(await db.one(`SELECT 1 FROM letters_in li WHERE li.id=$1 AND ${vis.sql}`, [id, ...vis.params]));
@@ -153,6 +153,8 @@ export const attachmentsRepo = (db: Db): AttachmentsRepo => ({
     `SELECT COALESCE(max(versi),0) AS v FROM attachments WHERE group_key=$1 AND letter_in_id IS NOT DISTINCT FROM $2 AND letter_out_id IS NOT DISTINCT FROM $3`,
     [groupKey, letterInId, letterOutId],
   ))!.v,
+  countKategori: async (arah, letterId, kategori) => (await db.one<{ n: number }>(
+    `SELECT count(*)::int AS n FROM attachments WHERE ${arah === 'masuk' ? 'letter_in_id' : 'letter_out_id'}=$1 AND kategori=$2`, [letterId, kategori]))!.n,
   insert: async (a) => (await db.one(
     `INSERT INTO attachments(letter_in_id,letter_out_id,task_id,kategori,nama,mime,ukuran,path,versi,group_key,uploader_id)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,nama,kategori,versi,ukuran,mime,created_at`,

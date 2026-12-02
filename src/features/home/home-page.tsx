@@ -29,7 +29,10 @@ function todos(d: DashboardData, user: PublicUser, act: { accept: (id: number) =
     for (const l of d.perlu_disposisi || []) out.push({ key: `d${l.id}`, kind: 'Menunggu disposisi Anda', tone: 'warn', title: l.perihal, no: l.no_agenda, meta: `Dari ${l.asal}. Diterima ${fmtDate(l.tgl_diterima)}. Sifat ${l.sifat.toLowerCase()}.`, href: `/surat-masuk/${l.id}`, button: 'Disposisikan' });
   }
   if (['tu', 'superadmin'].includes(user.role)) {
-    for (const l of d.antrian_tu || []) out.push({ key: `t${l.id}`, kind: 'Belum diteruskan ke pimpinan', tone: 'info', title: l.perihal, no: l.no_agenda, meta: `Dari ${l.asal}. Diterima ${fmtDate(l.tgl_diterima)}.`, href: `/surat-masuk/${l.id}`, button: 'Teruskan', run: () => act.forward(l.id) });
+    for (const l of d.antrian_tu || []) out.push({ key: `t${l.id}`, kind: 'Belum diajukan untuk ditinjau', tone: 'info', title: l.perihal, no: l.no_agenda, meta: `Dari ${l.asal}. Diterima ${fmtDate(l.tgl_diterima)}.`, href: `/surat-masuk/${l.id}`, button: 'Ajukan', run: () => act.forward(l.id) });
+  }
+  if (['penaklik', 'superadmin'].includes(user.role)) {
+    for (const l of d.antrian_tinjau || []) out.push({ key: `r${l.arah}${l.id}`, kind: l.arah === 'masuk' ? 'Surat masuk menunggu tinjauan Anda' : 'Surat keluar menunggu pemeriksaan Anda', tone: 'warn', title: l.perihal, no: l.no_agenda, meta: `${l.arah === 'masuk' ? 'Dari' : 'Kepada'} ${l.pihak}. ${fmtDate(l.tanggal)}.`, href: l.arah === 'masuk' ? `/surat-masuk/${l.id}` : `/surat-keluar/${l.id}`, button: 'Periksa' });
   }
   for (const x of d.disposisi_baru || []) out.push({ key: `db${x.id}`, kind: 'Disposisi baru untuk Anda', tone: 'warn', title: x.perihal, no: x.no_agenda, meta: `Dari ${x.dari}: "${x.instruksi}". Batas waktu ${fmtDate(x.deadline)}.`, href: `/surat-masuk/${x.letter_in_id}`, button: 'Terima', run: () => act.accept(x.id) });
   for (const t of d.tugas_terdekat || []) {
@@ -44,7 +47,7 @@ const KIND_STYLE = { late: 'text-late', warn: 'text-warn', info: 'text-primary' 
 function TodoList({ d }: { d: DashboardData }) {
   const user = useUser();
   const accept = useAction((id: number) => api.post(`/dispositions/${id}/terima`), { success: 'Disposisi diterima. Surat ada di Pekerjaan Saya.', keys: ['dashboard', 'dispositions', 'letter'] });
-  const forward = useAction((id: number) => api.post(`/letters-in/${id}/teruskan`), { success: 'Surat diteruskan ke pimpinan.', keys: ['dashboard', 'letters-in'] });
+  const forward = useAction((id: number) => api.post(`/letters-in/${id}/teruskan`), { success: 'Surat diajukan kepada penaklik.', keys: ['dashboard', 'letters-in'] });
   const items = todos(d, user, { accept: (id) => accept.mutate(id), forward: (id) => forward.mutate(id) });
   const shown = items.slice(0, 12);
   return (
@@ -130,13 +133,16 @@ export function HomePage() {
                   {can.work(user) ? <TodoList d={d} /> : <Section title="Pemantauan"><Empty title="Anda masuk sebagai pemantau" text="Buka Surat Masuk atau Surat Keluar untuk melihat daftar surat." /></Section>}
                 </div>
                 <aside className="flex flex-col gap-6">
-                  {['tu', 'superadmin'].includes(user.role) && (
+                  {['tu', 'superadmin', 'penaklik', 'sekretaris', 'pimpinan', 'pejabat'].includes(user.role) && (
                     <Section title="Surat keluar">
                       <Panel className="divide-y divide-line">
-                        <MiniStat href="/surat-keluar?tampil=belum" n={d.keluar.belum_dikirim} label="Belum dikirim" />
-                        <MiniStat href="/surat-keluar?tampil=lengkapi" n={d.keluar.belum_bernomor} label="Belum bernomor" />
-                        <MiniStat href="/surat-keluar?tampil=lengkapi" n={d.keluar.belum_dipindai} label="Belum ada pindaian bertanda tangan" />
-                        <p className="flex flex-col gap-0.5 px-5 py-3 text-sm"><span className="text-muted-foreground">Nomor terakhir</span>{d.nomor_terakhir ? <Link href={`/surat-keluar/${d.nomor_terakhir.id}`} className="font-semibold">{d.nomor_terakhir.nomor_surat}</Link> : <span>Belum ada</span>}</p>
+                        <MiniStat href="/surat-keluar?tampil=proses" n={d.keluar.dalam_proses} label="Dalam proses" />
+                        <MiniStat href="/surat-keluar?tampil=proses" n={d.keluar.menunggu_penaklik} label="Menunggu pemeriksaan penaklik" />
+                        <MiniStat href="/surat-keluar?tampil=proses" n={d.keluar.menunggu_paraf} label="Menunggu paraf pejabat" />
+                        <MiniStat href="/surat-keluar?tampil=ttd" n={d.keluar.menunggu_ttd} label="Menunggu tanda tangan kepala instansi" />
+                        <MiniStat href="/surat-keluar?tampil=revisi" n={d.keluar.perlu_revisi} label="Perlu revisi" late />
+                        <MiniStat href="/surat-keluar?tampil=selesai" n={d.keluar.belum_dikirim} label="Selesai, belum dikirim" />
+                        {d.nomor_terakhir !== undefined && <p className="flex flex-col gap-0.5 px-5 py-3 text-sm"><span className="text-muted-foreground">Nomor terakhir</span>{d.nomor_terakhir ? <Link href={`/surat-keluar/${d.nomor_terakhir.id}`} className="font-semibold">{d.nomor_terakhir.nomor_surat}</Link> : <span>Belum ada</span>}</p>}
                       </Panel>
                     </Section>
                   )}

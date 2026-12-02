@@ -15,6 +15,8 @@ import { FilePicker } from '@/components/app/file-picker';
 import { FilterButtons } from '@/components/app/list-controls';
 import { useListState } from '@/components/app/use-list-state';
 import { withBrandingDefaults, type Branding } from '@/domain/branding';
+import { checkPolaNomor, formatNomor, NOMOR_TOKENS } from '@/domain/letter-out';
+import { Alert } from '@/components/ui/alert';
 import { api } from '@/lib/api-client';
 
 interface Settings {
@@ -39,9 +41,7 @@ export function SettingsPage() {
             {view === 'tampilan' && <BrandingForm initial={withBrandingDefaults(s.tampilan as Branding)} />}
             {view === 'kantor' && <SettingForm k="instansi" title="Identitas kantor" intro="Tampil pada kop, tanda terima, dan lembar disposisi." initial={s.instansi || { nama: '', alamat: '', kota: '', kode_unit: '' }}
               fields={[['nama', 'Nama kantor', true], ['alamat', 'Alamat', false, 'area'], ['kota', 'Kota', true], ['kode_unit', 'Kode kantor pada nomor surat', true]]} />}
-            {view === 'nomor' && <SettingForm k="penomoran" title="Nomor surat keluar" initial={s.penomoran || { format: '', kode_default: '', digits: 3 }}
-              intro="Pola boleh memuat {kode}, {urut}, {unit}, {bulan_romawi}, {bulan}, dan {tahun}. {urut} wajib ada."
-              fields={[['format', 'Pola nomor', true], ['kode_default', 'Kode klasifikasi bawaan', true], ['digits', 'Jumlah angka nomor urut', true, 'number']]} />}
+            {view === 'nomor' && <NomorForm initial={s.penomoran || { format: '{klasifikasi}/{urut}/{unit}/{bulan_romawi}/{tahun}', kode_default: '000', digits: 3 }} kodeKantor={s.instansi?.kode_unit || ''} />}
             {view === 'batas' && <SettingForm k="sla" title="Batas waktu disposisi" intro="Jumlah hari kerja sejak surat diterima, menurut prioritas surat." initial={s.sla || { Rendah: 5, Normal: 5, Tinggi: 3, Mendesak: 1 }}
               fields={[['Mendesak', 'Mendesak (hari kerja)', true, 'number'], ['Tinggi', 'Tinggi (hari kerja)', true, 'number'], ['Normal', 'Normal (hari kerja)', true, 'number'], ['Rendah', 'Rendah (hari kerja)', true, 'number']]} />}
           </>
@@ -113,6 +113,57 @@ function SettingForm<T extends object>({ k, title, intro, initial, fields }: {
             </Field>
           ))}
           <div><Button type="submit" disabled={save.isPending}>{save.isPending ? 'Sedang menyimpan…' : `Simpan ${title}`}</Button></div>
+        </form>
+      </CardContent></Card>
+    </Section>
+  );
+}
+
+/**
+ * Pola nomor surat keluar. Bagian pola ditampilkan sebagai tombol sisip, dengan contoh nomor langsung dan peringatan bila
+ * pola belum memuat {klasifikasi} (kode klasifikasi arsip surat, mis. PK.00.00).
+ */
+function NomorForm({ initial, kodeKantor }: { initial: { format: string; kode_default: string; digits: number }; kodeKantor: string }) {
+  const [v, setV] = useState({ ...initial, format: initial.format.replaceAll('{kode}', '{klasifikasi}') });
+  const save = useAction(() => api.put('/settings/penomoran', v), { success: 'Nomor surat keluar sudah disimpan.', keys: ['settings'] });
+  const cek = checkPolaNomor(v.format);
+  const contoh = (kode: string | null) => (cek.error ? '' : formatNomor({ ...v, format: cek.format, digits: Math.max(1, Number(v.digits) || 3) }, { kode, urut: 7, unit: kodeKantor, tglSurat: `${new Date().getFullYear()}-10-16` }));
+  const sisip = (t: string) => setV((x) => ({ ...x, format: x.format.includes(t) ? x.format : `${x.format}${x.format && !x.format.endsWith('/') ? '/' : ''}${t}` }));
+  return (
+    <Section title="Nomor surat keluar" intro="Susun pola dari bagian-bagian di bawah. Kode klasifikasi arsip surat masuk ke nomor lewat {klasifikasi}.">
+      <Card><CardContent>
+        <form className="flex flex-col gap-5" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+          <Field label="Pola nomor" required error={cek.error || undefined}>{(p) => <Input {...p} className="font-mono" value={v.format} onChange={(e) => setV((x) => ({ ...x, format: e.target.value }))} />}</Field>
+          <div className="flex flex-col gap-2">
+            <p className="text-sm font-semibold">Sisipkan bagian pola</p>
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {NOMOR_TOKENS.map((t) => (
+                <li key={t.token} className="flex items-start gap-3 rounded-xl border border-line p-3">
+                  <Button type="button" size="sm" variant="outline" className="font-mono" onClick={() => sisip(t.token)} aria-label={`Sisipkan ${t.token}`}>{t.token}</Button>
+                  <span className="min-w-0 text-sm text-muted-foreground">{t.desc}. Contoh: <span className="font-mono text-foreground">{t.contoh}</span></span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {cek.warning && (
+            <Alert variant="warn">
+              <span className="flex flex-wrap items-center gap-3">{cek.warning}<Button type="button" size="sm" variant="outline" onClick={() => sisip('{klasifikasi}')}>Tambahkan {'{klasifikasi}'}</Button></span>
+            </Alert>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Kode klasifikasi bawaan" required hint="Dipakai bila surat tidak diberi kode klasifikasi.">{(p) => <Input {...p} className="font-mono" value={v.kode_default} onChange={(e) => setV((x) => ({ ...x, kode_default: e.target.value }))} />}</Field>
+            <Field label="Jumlah angka nomor urut" required>{(p) => <Input {...p} type="number" inputMode="numeric" className="max-w-40" value={String(v.digits)} onChange={(e) => setV((x) => ({ ...x, digits: Number(e.target.value) }))} />}</Field>
+          </div>
+          <div className="rounded-xl bg-muted p-4 text-sm" aria-live="polite">
+            <p className="font-semibold">Contoh nomor</p>
+            {cek.error ? <p className="text-muted-foreground">Perbaiki pola untuk melihat contoh.</p> : (
+              <ul className="mt-1 flex flex-col gap-1">
+                <li>Dengan klasifikasi PK.00.00: <span className="font-mono">{contoh('PK.00.00')}</span></li>
+                <li>Tanpa klasifikasi: <span className="font-mono">{contoh(null)}</span></li>
+              </ul>
+            )}
+          </div>
+          <div><Button type="submit" disabled={save.isPending || Boolean(cek.error)}>{save.isPending ? 'Sedang menyimpan…' : 'Simpan Nomor surat keluar'}</Button></div>
         </form>
       </CardContent></Card>
     </Section>

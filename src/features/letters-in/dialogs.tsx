@@ -147,13 +147,13 @@ export function TaskDialog({ data, ...o }: DialogProps & { data: LetterInDetail 
 
 /* ---------- Dokumen ---------- */
 
-export function UploadDialog({ data, ...o }: DialogProps & { data: LetterInDetail }) {
+export function UploadDialog({ data, initial = 'PENDUKUNG', ...o }: DialogProps & { data: LetterInDetail; initial?: string }) {
   const user = useUser();
-  const [kategori, setKategori] = useState('PENDUKUNG');
+  const [kategori, setKategori] = useState(initial);
   const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState('');
   const act = useAction(() => api.upload(`/letters-in/${data.letter.id}/lampiran`, { kategori }, { files }), { success: 'Dokumen sudah tersimpan.', keys: KEYS, onDone: () => { setFiles([]); o.onOpenChange(false); } });
-  const opts = [['PENDUKUNG', 'Dokumen pendukung'], ['HASIL', 'Hasil pekerjaan'], ['DRAF', 'Draf'], ['FINAL', 'Dokumen akhir'], ['BUKTI', 'Bukti'], ...(['tu', 'superadmin'].includes(user.role) ? [['SURAT', 'Hasil pindai surat masuk']] : [])];
+  const opts = [['PENDUKUNG', 'Dokumen pendukung'], ['HASIL', 'Hasil pekerjaan'], ['DRAF', 'Draf'], ['FINAL', 'Dokumen akhir'], ['BUKTI', 'Bukti'], ...(['tu', 'superadmin'].includes(user.role) ? [['SURAT', 'Hasil pindai surat masuk']] : []), ...(['tu', 'superadmin', 'penaklik', 'pimpinan'].includes(user.role) ? [['DISPOSISI', 'Surat disposisi (sudah ditandatangani)']] : [])];
   return (
     <ActionDialog {...o} title="Tambah dokumen" description="Dokumen tersimpan bersama surat ini. File dengan nama yang sama menjadi versi baru, versi lama tidak hilang."
       error={err} confirmLabel="Simpan Dokumen" pending={act.isPending}
@@ -215,10 +215,16 @@ export function EditDialog({ data, ...o }: DialogProps & { data: LetterInDetail 
     no_surat: l.no_surat, kode_klasifikasi: l.kode_klasifikasi || '', tgl_surat: l.tgl_surat, asal: l.asal, instansi: l.instansi || '', unit_kerja: l.unit_kerja || '',
     alamat: l.alamat || '', perihal: l.perihal, jenis: l.jenis, sifat: l.sifat, prioritas: l.prioritas, lampiran: l.lampiran || '', catatan: l.catatan || '',
   });
-  const act = useAction(() => api.put(`/letters-in/${l.id}`, f), { success: 'Data surat sudah diperbarui.', keys: KEYS, onDone: () => o.onOpenChange(false) });
+  const revisi = l.status === 'PERLU_REVISI';
+  const [files, setFiles] = useState<File[]>([]);
+  const [ajukan, setAjukan] = useState(revisi);
+  const act = useAction(() => api.uploadPut(`/letters-in/${l.id}`, { ...f, ajukan }, { berkas: files }), {
+    success: revisi && ajukan ? 'Revisi sudah disimpan dan diajukan kembali kepada penaklik.' : 'Data surat sudah diperbarui.', keys: KEYS, onDone: () => o.onOpenChange(false),
+  });
   const s = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   return (
-    <ActionDialog {...o} title="Ubah data surat" confirmLabel="Simpan Perubahan" pending={act.isPending} onConfirm={() => act.mutate()}>
+    <ActionDialog {...o} title={revisi ? 'Revisi surat' : 'Ubah data surat'} description={revisi ? 'Perbaiki data sesuai catatan penaklik dan unggah berkas revisinya, lalu ajukan kembali.' : undefined}
+      confirmLabel={revisi && ajukan ? 'Simpan dan Ajukan Kembali' : 'Simpan Perubahan'} pending={act.isPending} error={act.error?.message} onConfirm={() => act.mutate()}>
       <Field label="Perihal" required>{(p) => <Textarea {...p} value={f.perihal} onChange={s('perihal')} />}</Field>
       <Field label="Nomor surat" required>{(p) => <Input {...p} value={f.no_surat} onChange={s('no_surat')} />}</Field>
       <KlasifikasiField value={f.kode_klasifikasi} onChange={(v) => setF({ ...f, kode_klasifikasi: v })} />
@@ -232,6 +238,34 @@ export function EditDialog({ data, ...o }: DialogProps & { data: LetterInDetail 
       <Field label="Seberapa mendesak" required>{(p) => <NativeSelect {...p} value={f.prioritas} onChange={s('prioritas')}>{PRIORITAS.map((x) => <option key={x}>{x}</option>)}</NativeSelect>}</Field>
       <Field label="Lampiran">{(p) => <Input {...p} value={f.lampiran} onChange={s('lampiran')} />}</Field>
       <Field label="Catatan">{(p) => <Input {...p} value={f.catatan} onChange={s('catatan')} />}</Field>
+      <div className="flex flex-col gap-2">
+        <span className="font-bold">Berkas surat revisi <span className="font-normal text-muted-foreground">(boleh dikosongkan)</span></span>
+        <FilePicker files={files} onChange={setFiles} accept=".pdf,.png,.jpg,.jpeg,.docx,.doc" hint="Pindaian atau berkas surat yang sudah diperbaiki. Berkas lama tetap tersimpan sebagai versi sebelumnya." />
+      </div>
+      {revisi && <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"><Checkbox checked={ajukan} onCheckedChange={(c) => setAjukan(c === true)} /> Ajukan kembali kepada penaklik setelah disimpan</label>}
+    </ActionDialog>
+  );
+}
+
+/* ---------- Tinjauan penaklik ---------- */
+
+export function ReviewDialog({ data, ...o }: DialogProps & { data: LetterInDetail }) {
+  const [aksi, setAksi] = useState<'setuju' | 'revisi'>('setuju');
+  const [catatan, setCatatan] = useState('');
+  const [err, setErr] = useState('');
+  const act = useAction(() => api.post(`/letters-in/${data.letter.id}/tinjau`, { aksi, catatan }), {
+    success: aksi === 'setuju' ? 'Surat disetujui. Tata Usaha akan membuat dan mengunggah surat disposisi.' : 'Permintaan revisi sudah dikirim kepada Tata Usaha.', keys: KEYS, onDone: () => o.onOpenChange(false),
+  });
+  return (
+    <ActionDialog {...o} title="Tinjau surat masuk" description={`${data.letter.no_agenda}: ${data.letter.perihal}`} error={err} confirmLabel={aksi === 'setuju' ? 'Setujui Surat' : 'Minta Revisi'} pending={act.isPending}
+      onConfirm={() => { if (aksi === 'revisi' && !catatan.trim()) { setErr('Tulis bagian yang perlu direvisi.'); return; } setErr(''); act.mutate(); }}>
+      <Choices legend="Keputusan">
+        <RadioGroup value={aksi} onValueChange={(v) => setAksi(v as 'setuju' | 'revisi')}>
+          <ChoiceRow><RadioGroupItem value="setuju" /><span><span className="font-semibold">Setujui</span><span className="block text-muted-foreground">Surat dibuatkan surat disposisi lalu diserahkan kepada pejabat atau koordinator.</span></span></ChoiceRow>
+          <ChoiceRow><RadioGroupItem value="revisi" /><span><span className="font-semibold">Perlu revisi</span><span className="block text-muted-foreground">Dikembalikan kepada Tata Usaha untuk diperbaiki dan diunggah ulang.</span></span></ChoiceRow>
+        </RadioGroup>
+      </Choices>
+      <Field label={aksi === 'revisi' ? 'Bagian yang perlu direvisi' : 'Catatan'} required={aksi === 'revisi'}>{(p) => <Textarea {...p} value={catatan} onChange={(e) => setCatatan(e.target.value)} />}</Field>
     </ActionDialog>
   );
 }

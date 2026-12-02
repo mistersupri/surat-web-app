@@ -35,7 +35,7 @@ export const api = {
   get: <T,>(path: string) => request<T>(path),
   post: <T,>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body }),
   put: <T,>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body }),
-  del: <T,>(path: string) => request<T>(path, { method: 'DELETE' }),
+  del: <T,>(path: string, body?: unknown) => request<T>(path, { method: 'DELETE', body }),
   /** Kirim formulir dengan file. Nilai objek atau array dikirim sebagai teks JSON. */
   upload: <T,>(path: string, fields: Record<string, unknown> = {}, files: Record<string, File | File[] | null | undefined> = {}) => {
     const f = new FormData();
@@ -45,6 +45,16 @@ export const api = {
     }
     for (const [k, v] of Object.entries(files)) for (const file of ([] as (File | null | undefined)[]).concat(v)) if (file) f.append(k, file);
     return request<T>(path, { method: 'POST', form: f });
+  },
+  /** Seperti upload, tetapi dengan metode PUT (ubah data sekaligus berkasnya). */
+  uploadPut: <T,>(path: string, fields: Record<string, unknown> = {}, files: Record<string, File | File[] | null | undefined> = {}) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(fields)) {
+      if (v == null || v === '') continue;
+      f.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+    }
+    for (const [k, v] of Object.entries(files)) for (const file of ([] as (File | null | undefined)[]).concat(v)) if (file) f.append(k, file);
+    return request<T>(path, { method: 'PUT', form: f });
   },
 };
 

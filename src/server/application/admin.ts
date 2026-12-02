@@ -1,4 +1,5 @@
-import { forbidden, invalid, notFound } from '@/domain/errors';
+import { conflict, forbidden, invalid, notFound } from '@/domain/errors';
+import { checkPolaNomor } from '@/domain/letter-out';
 import { can, ROLE_LABEL, ROLES } from '@/domain/roles';
 import { csvList, int, oneOf, str } from '@/domain/validation';
 import { withBrandingDefaults, type Branding } from '@/domain/branding';
@@ -92,6 +93,20 @@ export function setUsersActive(d: Deps, ctx: Ctx, b: Body) {
   }));
 }
 
+async function removeUserOne(d: Deps, ctx: Ctx, id: number) {
+  if (id === ctx.actor.id) throw invalid('Anda tidak dapat menghapus akun sendiri');
+  await d.uow.run(async (r) => {
+    const nama = await r.users.name(id);
+    if (!nama) throw notFound();
+    const hasil = await r.users.remove(id);
+    if (hasil === 'dipakai') throw conflict(`${nama} sudah punya riwayat (surat, disposisi, tugas, atau catatan kegiatan). Nonaktifkan akunnya saja`);
+    if (hasil === 'tidak_ada') throw notFound();
+    await auditFor(r, ctx, 'USER_DIHAPUS', 'user', id, { nama });
+  });
+}
+export function removeUser(d: Deps, ctx: Ctx, id: number) { requireAdmin(ctx); return removeUserOne(d, ctx, id); }
+export function removeUsers(d: Deps, ctx: Ctx, b: Body) { requireAdmin(ctx); return runBulk(b.ids, (id) => removeUserOne(d, ctx, id)); }
+
 /** Impor pengguna. Kolom: nama_pengguna, nama, peran (kode peran atau labelnya), kode_unit, jabatan, nip, email, kata_sandi_awal. */
 export function importUsers(d: Deps, ctx: Ctx, rows: Record<string, string>[]) {
   requireAdmin(ctx);
@@ -176,6 +191,21 @@ export async function updateUnit(d: Deps, ctx: Ctx, id: number, b: Body) {
   });
 }
 
+export async function removeUnit(d: Deps, ctx: Ctx, id: number) {
+  requireAdmin(ctx);
+  await d.uow.run(async (r) => {
+    const u = await r.units.usage(id);
+    const nama = await r.units.name(id);
+    if (!nama) throw notFound();
+    if (u.pengguna > 0) throw conflict(`Unit "${nama}" masih punya ${u.pengguna} pengguna. Pindahkan penggunanya dahulu, atau tandai tidak dipakai`);
+    if (u.surat > 0) throw conflict(`Unit "${nama}" tercatat pada ${u.surat} surat. Tandai tidak dipakai saja agar surat lama tetap utuh`);
+    const hasil = await r.units.remove(id);
+    if (hasil === 'dipakai') throw conflict(`Unit "${nama}" masih dipakai disposisi. Tandai tidak dipakai saja`);
+    if (hasil === 'tidak_ada') throw notFound();
+    await auditFor(r, ctx, 'UNIT_DIHAPUS', 'unit', id, { nama });
+  });
+}
+
 /** Impor kolom: Instansi (kosong = kantor sendiri), Nama, Kode (opsional). Instansi yang belum ada dibuat. */
 export function importUnits(d: Deps, ctx: Ctx, rows: Record<string, string>[]) {
   if (!can.manageIn(ctx.actor)) throw forbidden();
@@ -218,9 +248,10 @@ export async function saveSetting(d: Deps, ctx: Ctx, keyRaw: string, b: Body) {
       kode_unit: str(b.kode_unit, 'Kode unit pada nomor surat', { max: 30 }),
     };
   } else if (key === 'penomoran') {
-    const format = str(b.format, 'Pola nomor', { max: 120 });
-    if (!format.includes('{urut}')) throw invalid('Pola nomor harus memuat {urut}');
-    value = { format, kode_default: str(b.kode_default, 'Kode klasifikasi bawaan', { max: 20 }), digits: int(b.digits, 'Jumlah digit', { min: 1, max: 8 }) };
+    const cek = checkPolaNomor(str(b.format, 'Pola nomor', { max: 120 }));
+    if (cek.error) throw invalid(cek.error);
+    // {kode} (nama lama) disimpan sebagai {klasifikasi}.
+    value = { format: cek.format, kode_default: str(b.kode_default, 'Kode klasifikasi bawaan', { max: 20 }), digits: int(b.digits, 'Jumlah digit', { min: 1, max: 8 }) };
   } else if (key === 'tampilan') {
     const cur = withBrandingDefaults(await d.uow.read.settings.get<Branding>('tampilan'));
     value = {

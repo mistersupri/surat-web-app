@@ -20,7 +20,7 @@ export interface Attachment { id: number; nama: string; kategori: string; versi:
 export interface LetterInDetail {
   letter: {
     id: number; no_agenda: string; no_surat: string; tgl_surat: string; tgl_diterima: string; asal: string; instansi: string | null; unit_kerja: string | null; kode_klasifikasi: string | null; alamat: string | null;
-    perihal: string; jenis: string; sifat: string; prioritas: string; lampiran: string | null; catatan: string | null; status: string; statusLabel: string; creator_nama: string | null;
+    perihal: string; jenis: string; sifat: string; prioritas: string; lampiran: string | null; catatan: string | null; status: string; statusLabel: string; creator_nama: string | null; catatan_revisi: string | null;
   };
   dispositions: DispositionView[];
   tasks: TaskView[];
