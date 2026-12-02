@@ -1,7 +1,8 @@
 import { conflict, forbidden, invalid, notFound } from '@/domain/errors';
+import { AUDIT_GROUPS, auditEntitas, auditGroupOf, auditLabel } from '@/domain/audit';
 import { checkPolaNomor } from '@/domain/letter-out';
 import { can, foldRoles } from '@/domain/roles';
-import { csvList, int, oneOf, str } from '@/domain/validation';
+import { csvList, dateStr, int, oneOf, str } from '@/domain/validation';
 import { withBrandingDefaults, type Branding } from '@/domain/branding';
 import { auditFor, runBulk, runRows, type Ctx, type Deps } from './context';
 import type { IncomingFile, Repos } from './ports';
@@ -227,12 +228,14 @@ export async function removeUnit(d: Deps, ctx: Ctx, id: number) {
     const u = await r.units.usage(id);
     const nama = await r.units.name(id);
     if (!nama) throw notFound();
-    if (u.pengguna > 0) throw conflict(`Unit "${nama}" masih punya ${u.pengguna} pengguna. Pindahkan penggunanya dahulu, atau tandai tidak dipakai`);
+    if (u.pengguna > 0) throw conflict(`Unit "${nama}" masih punya ${u.pengguna} pengguna aktif. Pindahkan penggunanya ke unit lain dahulu, atau tandai tidak dipakai`);
     if (u.surat > 0) throw conflict(`Unit "${nama}" tercatat pada ${u.surat} surat. Tandai tidak dipakai saja agar surat lama tetap utuh`);
+    // Pengguna yang sudah dinonaktifkan tidak menghalangi: mereka dilepas dari unit (riwayat suratnya tidak berubah).
+    if (u.nonaktif > 0) await r.units.detachInactiveUsers(id);
     const hasil = await r.units.remove(id);
     if (hasil === 'dipakai') throw conflict(`Unit "${nama}" masih dipakai disposisi. Tandai tidak dipakai saja`);
     if (hasil === 'tidak_ada') throw notFound();
-    await auditFor(r, ctx, 'UNIT_DIHAPUS', 'unit', id, { nama });
+    await auditFor(r, ctx, 'UNIT_DIHAPUS', 'unit', id, { nama, pengguna_nonaktif_dilepas: u.nonaktif });
   });
 }
 
@@ -340,15 +343,33 @@ export async function brandIcon(d: Deps) {
 
 /* ---------- Audit log (baca saja) ---------- */
 
-export function auditLog(d: Deps, ctx: Ctx, q: Record<string, string | undefined>) {
-  if (!can.audit(ctx.actor)) throw forbidden();
-  return d.uow.read.journal.auditPage({
-    limit: Math.min(int(q.limit, 'limit', { required: false, min: 1, max: 200 }) || 50, 200),
-    offset: int(q.offset, 'offset', { required: false, min: 0 }) || 0,
+function auditFilter(q: Record<string, string | undefined>, limit: number, offset: number) {
+  const grup = AUDIT_GROUPS.find((g) => g.kode === q.kelompok);
+  if (q.kelompok && !grup) throw invalid('Kelompok kegiatan tidak dikenal');
+  return {
+    limit, offset,
     aksi: q.aksi || null,
+    pola: grup?.pola ?? [],
     user: int(q.user, 'user', { required: false }),
     q: q.q ? q.q.slice(0, 80) : null,
-  });
+    from: dateStr(q.dari || null, 'Tanggal awal', { required: false }),
+    to: dateStr(q.sampai || null, 'Tanggal akhir', { required: false }),
+  };
+}
+
+export function auditLog(d: Deps, ctx: Ctx, q: Record<string, string | undefined>) {
+  if (!can.audit(ctx.actor)) throw forbidden();
+  return d.uow.read.journal.auditPage(auditFilter(q, Math.min(int(q.limit, 'limit', { required: false, min: 1, max: 200 }) || 50, 200), int(q.offset, 'offset', { required: false, min: 0 }) || 0));
+}
+
+/** Ekspor catatan kegiatan sesuai saringan (paling banyak 5.000 baris terbaru). */
+export async function exportAudit(d: Deps, ctx: Ctx, q: Record<string, string | undefined>) {
+  if (!can.audit(ctx.actor)) throw forbidden();
+  const { items } = await d.uow.read.journal.auditPage(auditFilter(q, 5000, 0));
+  return {
+    columns: ['Waktu', 'Pelaku', 'Kelompok', 'Kegiatan', 'Kode kegiatan', 'Data', 'Nomor data', 'Alamat IP', 'Rincian'],
+    rows: items.map((e) => [e.created_at, e.user_nama || 'Sistem', auditGroupOf(String(e.aksi))?.label ?? '', auditLabel(String(e.aksi)), e.aksi, auditEntitas(e.entitas as string | null), e.entitas_id, e.ip, e.detail && Object.keys(e.detail as object).length ? JSON.stringify(e.detail) : '']),
+  };
 }
 
 /* ---------- Notifikasi ---------- */

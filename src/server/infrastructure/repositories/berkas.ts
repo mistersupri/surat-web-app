@@ -73,23 +73,26 @@ export const berkasRepo = (db: Db): BerkasRepo => ({
     return Boolean(r.rowCount);
   },
   removeIsi: async (berkasId, isiId) => Boolean((await db.q('DELETE FROM berkas_isi WHERE id=$1 AND berkas_id=$2', [isiId, berkasId])).rowCount),
-  async searchLetters(actor, q, berkasId) {
+  async searchLetters(actor, q, berkasId, page) {
     const vi = visibleLettersIn(actor, 'li', 1);
     const vo = visibleLettersOut(actor, 'lo', 1 + vi.params.length);
     const k = `$${2 + vi.params.length + vo.params.length}`;
-    return db.all(
-      `SELECT * FROM (
-         SELECT 'masuk' AS arah, li.id, li.no_agenda, li.no_surat AS nomor, li.perihal, li.tgl_surat AS tanggal, li.jenis,
-                EXISTS (SELECT 1 FROM berkas_isi bi WHERE bi.berkas_id=$1 AND bi.letter_in_id=li.id) AS sudah
-           FROM letters_in li WHERE ${vi.sql} AND (li.no_agenda ILIKE ${k} OR li.no_surat ILIKE ${k} OR li.perihal ILIKE ${k} OR li.asal ILIKE ${k})
-         UNION ALL
-         SELECT 'keluar', lo.id, lo.no_agenda, lo.nomor_surat, lo.perihal, lo.tgl_surat, lo.jenis,
-                EXISTS (SELECT 1 FROM berkas_isi bi WHERE bi.berkas_id=$1 AND bi.letter_out_id=lo.id)
-           FROM letters_out lo WHERE ${vo.sql} AND (lo.no_agenda ILIKE ${k} OR lo.nomor_surat ILIKE ${k} OR lo.perihal ILIKE ${k} OR lo.tujuan ILIKE ${k})
-       ) x ORDER BY tanggal DESC, id DESC LIMIT 30`,
-      // $1 = berkas; visibleLetters* mulai dari offset 1, jadi parameternya menempati $2 dan seterusnya.
-      [berkasId, ...vi.params, ...vo.params, like(q)],
-    ) as never;
+    const params: unknown[] = [berkasId, ...vi.params, ...vo.params];
+    // Tanpa kata kunci: semua surat yang terlihat. Dengan kata kunci: cocokkan nomor agenda, nomor surat, perihal, dan pihak.
+    if (q) params.push(like(q));
+    const fi = q ? `AND (li.no_agenda ILIKE ${k} OR li.no_surat ILIKE ${k} OR li.perihal ILIKE ${k} OR li.asal ILIKE ${k})` : '';
+    const fo = q ? `AND (lo.no_agenda ILIKE ${k} OR lo.nomor_surat ILIKE ${k} OR lo.perihal ILIKE ${k} OR lo.tujuan ILIKE ${k})` : '';
+    const base = `SELECT 'masuk' AS arah, li.id, li.no_agenda, li.no_surat AS nomor, li.perihal, li.tgl_surat AS tanggal, li.jenis,
+                         EXISTS (SELECT 1 FROM berkas_isi bi WHERE bi.berkas_id=$1 AND bi.letter_in_id=li.id) AS sudah
+                    FROM letters_in li WHERE ${vi.sql} ${fi}
+                  UNION ALL
+                  SELECT 'keluar', lo.id, lo.no_agenda, lo.nomor_surat, lo.perihal, lo.tgl_surat, lo.jenis,
+                         EXISTS (SELECT 1 FROM berkas_isi bi WHERE bi.berkas_id=$1 AND bi.letter_out_id=lo.id)
+                    FROM letters_out lo WHERE ${vo.sql} ${fo}`;
+    // $1 = berkas; visibleLetters* mulai dari offset 1, jadi parameternya menempati $2 dan seterusnya.
+    const items = await db.all(`SELECT * FROM (${base}) x ORDER BY sudah, tanggal DESC, id DESC LIMIT ${page.limit} OFFSET ${page.offset}`, params);
+    const total = (await db.one<{ n: number }>(`SELECT count(*)::int AS n FROM (${base}) x`, params))!.n;
+    return { items: items as never, total };
   },
   async letterByRef(actor, ref, arah) {
     const vi = visibleLettersIn(actor, 'li', 0);

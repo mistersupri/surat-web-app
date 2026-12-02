@@ -13,7 +13,7 @@ import { ActionDialog } from '@/components/app/action-dialog';
 import { ExportMenu, FilterPanel, ImportButton, PagerFull, SortHead } from '@/components/app/data-table';
 import { DeleteDialog } from '@/components/app/delete-dialog';
 import { Field } from '@/components/app/form-field';
-import { FilterButtons, SearchForm } from '@/components/app/list-controls';
+import { FilterButtons, Pager, SearchForm } from '@/components/app/list-controls';
 import { Page, PageHeader, Panel, Section } from '@/components/app/page';
 import { Async, Empty, Loading } from '@/components/app/states';
 import { Stamp } from '@/components/app/status';
@@ -218,36 +218,50 @@ function IsiSection({ manage, berkasId, onClose }: { manage: boolean; berkasId: 
   );
 }
 
+interface SuratPilihan { arah: 'masuk' | 'keluar'; id: number; no_agenda: string; nomor: string | null; perihal: string; tanggal: string; jenis: string; sudah: boolean }
+const ISI_SIZE = 10;
+
+/**
+ * Pilih surat untuk dimasukkan ke berkas. Daftar langsung terisi (surat yang belum ada di berkas lebih dulu, terbaru di atas),
+ * 10 per halaman; kata kunci menyaringnya. Pilihan tetap diingat saat pindah halaman atau mengganti kata kunci.
+ */
 function AddIsiDialog({ berkas, onClose }: { berkas: Berkas; onClose: () => void }) {
   const [text, setText] = useState('');
+  const [page, setPage] = useState(1);
   const [chosen, setChosen] = useState<Record<string, { arah: 'masuk' | 'keluar'; id: number }>>({});
   const [err, setErr] = useState('');
+  const kata = text.trim();
   const found = useQuery({
-    queryKey: ['arsip-cari-surat', berkas.id, text], enabled: text.trim().length >= 2,
-    queryFn: () => api.get<{ arah: 'masuk' | 'keluar'; id: number; no_agenda: string; nomor: string | null; perihal: string; tanggal: string; jenis: string; sudah: boolean }[]>(`/arsip/berkas/${berkas.id}/isi${qs({ q: text.trim() })}`),
+    queryKey: ['arsip-cari-surat', berkas.id, kata, page], enabled: kata.length === 0 || kata.length >= 2, placeholderData: (p) => p,
+    queryFn: () => api.get<{ items: SuratPilihan[]; total: number; page: number; pageSize: number }>(`/arsip/berkas/${berkas.id}/isi${qs({ q: kata, page, pageSize: ISI_SIZE })}`),
   });
   const save = useAction(() => api.post<{ ditambah: number }>(`/arsip/berkas/${berkas.id}/isi`, { items: Object.values(chosen) }), { success: (r) => `${r.ditambah} surat dimasukkan ke berkas.`, keys: KEYS, onDone: onClose });
   const n = Object.keys(chosen).length;
+  const rows = found.data?.items ?? [];
   return (
     <ActionDialog open onOpenChange={(o) => !o && onClose()} title={`Tambah surat ke berkas ${berkas.nomor}`} error={err || save.error?.message} confirmLabel={n ? `Masukkan ${n} Surat` : 'Masukkan Surat'} pending={save.isPending}
-      description="Cari surat masuk atau keluar menurut nomor agenda, nomor surat, perihal, atau pengirim."
+      description="Centang surat masuk atau keluar yang termasuk berkas ini. Cari menurut nomor agenda, nomor surat, perihal, atau pengirim untuk mempersempit."
       onConfirm={() => { if (!n) return setErr('Pilih minimal satu surat.'); setErr(''); save.mutate(); }}>
-      <SearchForm value={text} onSearch={setText} label="Cari surat" placeholder="Minimal 2 huruf" />
-      {text.trim().length < 2 ? <p className="text-sm text-muted-foreground">Ketik kata kunci untuk mencari.</p> : found.isPending ? <Loading rows={2} /> : (found.data || []).length === 0 ? <p className="text-sm text-muted-foreground">Tidak ada surat yang cocok.</p> : (
-        <ul className="flex max-h-72 flex-col divide-y divide-line overflow-auto rounded-xl border border-border">
-          {(found.data || []).map((s) => {
-            const k = `${s.arah}:${s.id}`;
-            return (
-              <li key={k}>
-                <label className="flex min-h-11 cursor-pointer items-start gap-3 px-3 py-2 text-sm hover:bg-muted">
-                  <Checkbox disabled={s.sudah} checked={s.sudah || Boolean(chosen[k])} onCheckedChange={() => setChosen((c) => { const x = { ...c }; if (x[k]) delete x[k]; else x[k] = { arah: s.arah, id: s.id }; return x; })} />
-                  <span className="flex min-w-0 flex-col"><span className="flex flex-wrap items-center gap-2"><KategoriBadge arah={s.arah} /><span className="font-semibold">{s.no_agenda}</span>{s.sudah && <span className="text-muted-foreground">sudah di berkas</span>}</span><span className="[overflow-wrap:anywhere]">{s.perihal}</span><span className="text-muted-foreground">{s.nomor || 'Belum bernomor'} · {fmtDate(s.tanggal)} · {s.jenis}</span></span>
-                </label>
-              </li>
-            );
-          })}
-        </ul>
+      <SearchForm value={text} onSearch={(v) => { setText(v); setPage(1); }} label="Cari surat" placeholder="Kosong: semua surat. Kata kunci minimal 2 huruf" />
+      {kata.length === 1 ? <p className="text-sm text-muted-foreground">Ketik minimal 2 huruf untuk mencari.</p> : found.isPending ? <Loading rows={4} /> : rows.length === 0 ? <p className="text-sm text-muted-foreground">{kata ? 'Tidak ada surat yang cocok.' : 'Belum ada surat yang dapat Anda masukkan.'}</p> : (
+        <div className="flex flex-col gap-3">
+          <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-border">
+            {rows.map((x) => {
+              const k = `${x.arah}:${x.id}`;
+              return (
+                <li key={k}>
+                  <label className="flex min-h-11 cursor-pointer items-start gap-3 px-3 py-2 text-sm hover:bg-muted">
+                    <Checkbox disabled={x.sudah} checked={x.sudah || Boolean(chosen[k])} onCheckedChange={() => setChosen((c) => { const y = { ...c }; if (y[k]) delete y[k]; else y[k] = { arah: x.arah, id: x.id }; return y; })} />
+                    <span className="flex min-w-0 flex-col"><span className="flex flex-wrap items-center gap-2"><KategoriBadge arah={x.arah} /><span className="font-semibold">{x.no_agenda}</span>{x.sudah && <span className="text-muted-foreground">sudah di berkas</span>}</span><span className="[overflow-wrap:anywhere]">{x.perihal}</span><span className="text-muted-foreground">{x.nomor || 'Belum bernomor'} · {fmtDate(x.tanggal)} · {x.jenis}</span></span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          <Pager page={found.data?.page ?? page} pageSize={ISI_SIZE} total={found.data?.total ?? 0} onPage={setPage} />
+        </div>
       )}
+      {n > 0 && <p className="text-sm font-semibold" aria-live="polite">{n} surat dipilih{n > rows.filter((x) => chosen[`${x.arah}:${x.id}`]).length ? ' (termasuk di halaman lain)' : ''}.</p>}
     </ActionDialog>
   );
 }

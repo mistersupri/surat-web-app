@@ -12,12 +12,13 @@ import { Field } from '@/components/app/form-field';
 import { ErrorState, Loading } from '@/components/app/states';
 import { RichEditor } from '@/components/app/rich-editor';
 import { SIFAT } from '@/domain/letter-in';
-import { isAutoField, tableRows, type TemplateField } from '@/domain/letter-out';
+import { isAutoField, signerFieldKind, tableRows, type TemplateField } from '@/domain/letter-out';
 import { richIsEmpty } from '@/domain/rich-text';
 import { useRefValues } from '@/features/reference/api';
 import { InstansiUnitFields, KlasifikasiField } from '@/features/reference/pickers';
 import { api, downloadPost } from '@/lib/api-client';
 import type { UserOption } from '@/features/letters-in/api';
+import { DocPreview } from '@/components/app/doc-preview';
 import { TableField } from './table-field';
 
 export interface LetterValues {
@@ -32,6 +33,28 @@ function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value);
   useEffect(() => { const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [value, ms]);
   return v;
+}
+
+/** Nilai isian pejabat (nama, NIP, jabatan, pangkat) dari akun penanda tangan. Hanya isian yang belum diketik sendiri dan yang datanya ada di akun. */
+function signerFill(fields: TemplateField[], signer: UserOption | undefined, current: Record<string, string>, touched: Set<string> = new Set(), overwrite = false) {
+  const out: Record<string, string> = {};
+  if (!signer) return out;
+  const data = { nama: signer.nama, nip: signer.nip, jabatan: signer.jabatan, pangkat: signer.pangkat };
+  for (const x of fields) {
+    const kind = signerFieldKind(x);
+    const v = kind ? data[kind] : null;
+    if (kind && v && !touched.has(x.name) && (overwrite || !current[x.name])) out[x.name] = v;
+  }
+  return out;
+}
+
+/** Petunjuk di bawah isian pejabat: dari mana nilainya, atau ajakan melengkapi data akunnya. */
+function signerHint(x: TemplateField, signer: UserOption | undefined) {
+  const kind = signerFieldKind(x);
+  if (!kind) return undefined;
+  if (!signer) return 'Pilih penanda tangan di bawah agar terisi dari data akunnya, atau isi sendiri.';
+  const v = { nama: signer.nama, nip: signer.nip, jabatan: signer.jabatan, pangkat: signer.pangkat }[kind];
+  return v ? `Diambil dari data akun ${signer.nama}. Boleh diubah.` : `Data ini belum ada di akun ${signer.nama}. Isi sendiri, atau lengkapi di menu Pengguna.`;
 }
 
 function Block({ title, intro, children }: { title: string; intro?: string; children: React.ReactNode }) {
@@ -57,7 +80,9 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
   fields: TemplateField[]; versionId: number; initial: LetterValues; signers: UserOption[];
   onSubmit: (v: LetterValues, nomor: string | null) => void; pending: boolean; submitLabel: string; cancel?: React.ReactNode;
 }) {
-  const [f, setF] = useState(initial);
+  const [f, setF] = useState(() => ({ ...initial, fields: { ...initial.fields, ...signerFill(fields, signers.find((u) => u.id === initial.penandatangan_id), initial.fields) } }));
+  // Isian pejabat yang sudah diketik sendiri tidak ditimpa saat penanda tangan diganti.
+  const [touched, setTouched] = useState<Set<string>>(() => new Set());
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [dl, setDl] = useState<'' | 'docx' | 'pdf'>('');
   const [withLampiran, setWithLampiran] = useState(!richIsEmpty(initial.lampiran_isi));
@@ -68,12 +93,17 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
   const debounced = useDebounced(JSON.stringify(body), 700);
   const preview = useQuery({
     queryKey: ['draft-preview', debounced],
-    queryFn: () => api.post<{ html: string; nomor: string }>('/buat-surat/pratinjau', JSON.parse(debounced)),
+    queryFn: () => api.post<{ html?: string; halaman?: string[]; nomor: string }>('/buat-surat/pratinjau', JSON.parse(debounced)),
     placeholderData: (p) => p,
   });
-  const html = useDeferredValue(preview.data?.html);
+  const doc = useDeferredValue(preview.data);
   const put = (patch: Partial<LetterValues>) => setF((cur) => ({ ...cur, ...patch }));
-  const setField = (name: string, v: string) => setF((cur) => ({ ...cur, fields: { ...cur.fields, [name]: v } }));
+  const setField = (name: string, v: string, manual = true) => {
+    if (manual) setTouched((t) => new Set(t).add(name));
+    setF((cur) => ({ ...cur, fields: { ...cur.fields, [name]: v } }));
+  };
+  const signer = signers.find((u) => u.id === f.penandatangan_id);
+  const pickSigner = (id: number | null) => setF((cur) => ({ ...cur, penandatangan_id: id, fields: { ...cur.fields, ...signerFill(own, signers.find((u) => u.id === id), cur.fields, touched, true) } }));
   const validate = () => {
     const e: Record<string, string> = {};
     if (!f.perihal.trim()) e.perihal = 'Perihal wajib diisi.';
@@ -118,7 +148,7 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
           <Field className="sm:col-span-2" label="Perihal" required error={errs.perihal}>{(p) => <Textarea {...p} rows={2} value={f.perihal} onChange={(e) => put({ perihal: e.target.value })} />}</Field>
           {own.map((x) => (
             <Field key={x.name} className={x.type === 'text' || x.type === 'date' ? '' : 'sm:col-span-2'} label={x.label} required={x.required} error={errs[`f_${x.name}`]}
-              hint={x.type === 'rich' ? 'Bisa diberi tabel, daftar bernomor, dan huruf tebal. Tata letak mengikuti template.' : x.type === 'table' ? 'Baris tabel di surat mengikuti baris yang diisi di sini.' : undefined}>
+              hint={x.type === 'rich' ? 'Bisa diberi tabel, daftar bernomor, dan huruf tebal. Tata letak mengikuti template.' : x.type === 'table' ? 'Baris tabel di surat mengikuti baris yang diisi di sini.' : signerHint(x, signer)}>
               {(p) => (x.type === 'table'
                 ? <TableField id={p.id} columns={x.columns || []} value={f.fields[x.name] || ''} onChange={(v) => setField(x.name, v)} invalid={!!p['aria-invalid']} describedBy={p['aria-describedby']} />
                 : x.type === 'rich'
@@ -133,7 +163,7 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
         <Block title="Penanda tangan">
           <Field className="sm:col-span-2" label="Ditandatangani oleh" required hint="Nama, jabatan, dan NIP diambil dari akun pengguna.">
             {(p) => (
-              <Combobox {...p} value={f.penandatangan_id != null ? String(f.penandatangan_id) : ''} onChange={(x) => put({ penandatangan_id: x ? Number(x) : null })} emptyLabel="Pilih penanda tangan" placeholder="Pilih penanda tangan"
+              <Combobox {...p} value={f.penandatangan_id != null ? String(f.penandatangan_id) : ''} onChange={(x) => pickSigner(x ? Number(x) : null)} emptyLabel="Pilih penanda tangan" placeholder="Pilih penanda tangan"
                 searchPlaceholder="Cari nama atau jabatan…" options={signers.map((u) => ({ value: String(u.id), label: u.nama, description: u.jabatan || undefined }))} />
             )}
           </Field>
@@ -177,8 +207,8 @@ export function LetterForm({ fields, versionId, initial, signers, onSubmit, pend
           </div>
         </div>
         <div className="max-h-[calc(100dvh-10rem)] overflow-auto rounded-2xl border border-border bg-muted p-2 sm:p-5">
-          {preview.isError && !html ? <ErrorState error={preview.error} retry={() => preview.refetch()} /> : !html ? <div className="rounded-xl bg-card p-6"><Loading label="Menyusun pratinjau…" rows={6} /></div> : (
-            <div className="preview-doc mx-auto max-w-[210mm] overflow-x-auto rounded-lg p-4 shadow-sm sm:p-10" dangerouslySetInnerHTML={{ __html: html }} />
+          {preview.isError && !doc ? <ErrorState error={preview.error} retry={() => preview.refetch()} /> : !doc ? <div className="rounded-xl bg-card p-6"><Loading label="Menyusun pratinjau…" rows={6} /></div> : (
+            <DocPreview halaman={doc.halaman} html={doc.html} />
           )}
         </div>
       </section>

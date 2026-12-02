@@ -1,5 +1,5 @@
 import { conflict, forbidden, invalid, notFound } from '@/domain/errors';
-import { isLockedRef, isRefKategori, KODE_KLASIFIKASI, REF_KATEGORI, REF_KEYS, type RefKategori } from '@/domain/reference';
+import { isLockedRef, isRefKategori, klasifikasiFromNomor, KODE_KLASIFIKASI, REF_KATEGORI, REF_KEYS, type RefKategori } from '@/domain/reference';
 import { can } from '@/domain/roles';
 import { int, str } from '@/domain/validation';
 import { auditFor, runBulk, runRows, type Ctx, type Deps } from './context';
@@ -288,6 +288,17 @@ export async function klasifikasiValue(r: Repos, raw: unknown): Promise<string |
   if (!v) return null;
   if (!KODE_KLASIFIKASI.test(v)) throw invalid('Kode klasifikasi tidak valid');
   return (await r.klasifikasi.canonical(v)) ?? v;
+}
+
+/**
+ * Klasifikasi surat masuk: bila diisi tegas (impor atau API) dipakai itu; bila tidak, diambil dari nomor surat
+ * (mis. "0779/PK.00.00" berisi PK.00.00) selama kodenya terdaftar di Klasifikasi Arsip.
+ */
+export async function klasifikasiOf(r: Repos, nomor: unknown, explicit: unknown): Promise<string | null> {
+  const given = await klasifikasiValue(r, explicit);
+  if (given) return given;
+  const text = String(nomor ?? '').trim();
+  return text ? klasifikasiFromNomor(text, (await r.klasifikasi.options()).map((k) => k.kode)) : null;
 }
 
 /** Contoh file impor: judul kolom dan satu baris contoh. */

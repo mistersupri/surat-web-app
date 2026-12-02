@@ -60,6 +60,22 @@ export const SISTEM_FIELDS = new Set([
   'penandatangan', 'penandatangan_nama', 'penandatangan_jabatan', 'penandatangan_nip', 'penandatangan_pangkat',
   'nama_penandatangan', 'jabatan_penandatangan', 'nip_penandatangan', 'pangkat_penandatangan',
 ]);
+/**
+ * Isian template yang memuat data pejabat penanda tangan, mis. "Nama Kepala Sudin" atau "NIP Kepala Sudin". Dikenali dari nama atau
+ * labelnya (ada kata kepala, pimpinan, pejabat, atau penanda tangan, dan kata nama, NIP, jabatan, atau pangkat). Isiannya diambil
+ * dari akun penanda tangan yang dipilih; bila data akunnya kosong, pengguna mengisinya sendiri.
+ */
+export type SignerFieldKind = 'nama' | 'nip' | 'jabatan' | 'pangkat';
+export function signerFieldKind(f: Pick<TemplateField, 'name' | 'label'>): SignerFieldKind | null {
+  const t = `${f.name} ${f.label}`.toLowerCase().replace(/[_-]+/g, ' ');
+  if (!/\b(kepala|pimpinan|pejabat|penandatangan|penanda tangan)\b/.test(t)) return null;
+  if (/\bnip\b/.test(t)) return 'nip';
+  if (/\b(pangkat|golongan)\b/.test(t)) return 'pangkat';
+  if (/\bjabatan\b/.test(t)) return 'jabatan';
+  if (/\bnama\b/.test(t)) return 'nama';
+  return null;
+}
+
 /** Kolom tabel berulang (mis. daftar siswa): `auto` untuk kolom nomor urut yang diisi otomatis. */
 export interface TableColumn { name: string; label: string; auto?: boolean }
 export interface TemplateField {

@@ -13,7 +13,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: { default: b.judul_tab, template: `%s | ${b.judul_tab}` },
     description: b.deskripsi,
     applicationName: b.nama,
-    ...(b.ikonUrl ? { icons: { icon: b.ikonUrl, apple: b.ikonUrl } } : {}),
+    ...(b.ikonUrl ? { icons: { icon: [{ url: `${b.ikonUrl}&s=32`, sizes: '32x32', type: 'image/png' }, { url: `${b.ikonUrl}&s=64`, sizes: '64x64', type: 'image/png' }], apple: [{ url: `${b.ikonUrl}&s=180`, sizes: '180x180', type: 'image/png' }] } } : {}),
   };
 }
 

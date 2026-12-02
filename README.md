@@ -10,7 +10,7 @@ Konsep utama: satu surat masuk adalah satu **urusan (case)**. Disposisi, tugas, 
 - Tampilan: Tailwind CSS 4, komponen gaya shadcn/ui (Radix), TanStack Query untuk data, ikon lucide, huruf Plus Jakarta Sans (disajikan sendiri, tanpa layanan luar). Ekspor Excel dengan exceljs, PDF tabel dengan pdfkit.
 - Database: PostgreSQL 16, SQL langsung lewat `pg` (skema di `src/server/infrastructure/db/schema.ts`).
 - OCR: Gemini AI bila `GEMINI_API_KEY` diatur, dengan cadangan tesseract.js (model bahasa Indonesia, `best_int`) dan prapengolahan sharp. PDF diubah menjadi gambar halaman pertama dengan mupdf. Opsional: server model OCR jarak jauh (lihat bagian OCR).
-- DOCX: docxtemplater dan PizZip (placeholder `{{nama_field}}`), pratinjau dengan mammoth, PDF lewat LibreOffice (`soffice`) bila terpasang.
+- DOCX: docxtemplater dan PizZip (placeholder `{{nama_field}}`), pratinjau berupa gambar halaman hasil render LibreOffice (sama dengan unduhan PDF; mammoth sebagai cadangan bila LibreOffice tidak ada), PDF lewat LibreOffice (`soffice`) bila terpasang.
 
 ## Susunan kode (clean architecture)
 
@@ -116,6 +116,18 @@ Sesuai MVP dan sebagian P1 PRD:
 - Tampilan terang dan gelap (ikuti perangkat atau pilih sendiri di kepala halaman). Arah desain ada di `DESIGN.md`.
 - Pencarian lintas surat masuk dan keluar; **Arsip** dalam tiga bagian: **Daftar berkas** (nomor, judul, klasifikasi, tahun, lokasi simpan), **Daftar isi berkas** (surat masuk dan keluar di dalam satu berkas, dengan kategori suratnya), dan **Tabel surat** (timestamp, nomor surat, jenis surat, tanggal surat, perihal, dengan filter kategori, tahun, bulan, rentang tanggal, jenis, klasifikasi, sifat, instansi atau unit kerja, kata kunci). Tiap bagian punya **impor Excel dan ekspor CSV, Excel, PDF**; laporan dengan grafik dan ekspor CSV, Excel, dan PDF.
 - Keamanan: hash scrypt, cookie `HttpOnly` `SameSite=Strict`, header CSRF, pembatas laju, CSP, validasi ekstensi dan isi file, file di `storage/private` yang hanya terbuka lewat endpoint berizin, kueri berparameter, urutan kolom lewat daftar putih, CSV dengan perlindungan injeksi rumus.
+
+
+### Pembaruan antarmuka
+
+- **Menu samping dapat dilipat** (tombol di dasar menu; pilihan diingat per peramban).
+- **Pekerjaan Saya** dibuka di tab **Perlu tindakan**: surat masuk dan keluar yang menunggu Anda (ajukan, tinjau, disposisikan, periksa, paraf, unggah bertanda tangan, catat pengiriman), masing-masing dengan tindakan yang boleh Anda lakukan sesuai izin peran. Disposisi dan tugas juga menampilkan tindakannya.
+- **Catatan Kegiatan** (audit, tidak dapat diubah): kalimat kegiatan yang jelas, rincian tiap catatan, saringan pelaku, kelompok kegiatan, dan tanggal, tautan ke suratnya, dan ekspor Excel/PDF/CSV.
+- **Surat masuk**: tidak ada isian klasifikasi; kodenya diambil dari nomor surat (bila terdaftar di Klasifikasi Arsip). Susunan formulir sama dengan surat keluar.
+- **Unit kerja** yang hanya punya pengguna nonaktif dapat dihapus (penggunanya dilepas dari unit); jumlah pengguna nonaktif ditampilkan.
+- **Tambah surat ke berkas**: daftar surat langsung tampil (10 per halaman), kata kunci hanya mempersempit.
+- **Buat Surat**: isian pejabat di template (mis. "Nama Kepala Sudin", "NIP Kepala Sudin") terisi dari akun penanda tangan yang dipilih; bila datanya kosong diisi manual.
+- **Ikon aplikasi**: favicon dibuat persegi dan dipangkas dari ikon unggahan (32, 64, 180 px).
 
 ## Alur persuratan
 

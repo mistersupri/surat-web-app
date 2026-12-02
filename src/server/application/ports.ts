@@ -129,6 +129,8 @@ export interface RolesRepo {
   revoke(roleId: number, userId: number): Promise<void>;
 }
 
+export interface AuditFilter { limit: number; offset: number; aksi: string | null; pola: string[]; user: number | null; q: string | null; from: string | null; to: string | null }
+
 export interface UsersRepo {
   findForLogin(username: string): Promise<LoginUser | null>;
   passwordHash(id: number): Promise<string | null>;
@@ -188,7 +190,9 @@ export interface UnitsRepo {
   adoptOrphans(instansiId: number): Promise<void>;
   remove(id: number): Promise<'ok' | 'dipakai' | 'tidak_ada'>;
   /** Jumlah pengguna dan surat yang memakai unit ini (surat menyimpan nama unit sebagai teks). */
-  usage(id: number): Promise<{ pengguna: number; surat: number }>;
+  usage(id: number): Promise<{ pengguna: number; nonaktif: number; surat: number }>;
+  /** Lepaskan pengguna nonaktif dari unit (unit_id dikosongkan) agar unit dapat dihapus. */
+  detachInactiveUsers(id: number): Promise<void>;
 }
 
 export interface SettingsRepo {
@@ -209,7 +213,7 @@ export interface JournalRepo {
   notify(userIds: number[], n: Notice, exceptUserId?: number | null): Promise<void>;
   /** Nomor urut atomik per kunci, aman untuk permintaan bersamaan. */
   nextSeq(key: string): Promise<number>;
-  auditPage(f: { limit: number; offset: number; aksi: string | null; user: number | null; q: string | null }): Promise<{ items: Row[]; total: number }>;
+  auditPage(f: AuditFilter): Promise<{ items: Row[]; total: number }>;
   notifications(userId: number, f: { page: number; pageSize: number; unreadOnly: boolean }): Promise<Page & { unread: number }>;
   markRead(userId: number, ids: number[] | 'all'): Promise<void>;
 }
@@ -384,7 +388,8 @@ export interface BerkasRepo {
   addIsi(berkasId: number, arah: Arah, letterId: number, userId: number, keterangan: string | null): Promise<boolean>;
   removeIsi(berkasId: number, isiId: number): Promise<boolean>;
   /** Cari surat (masuk dan keluar) yang dapat ditambahkan ke berkas, berdasarkan nomor atau perihal. */
-  searchLetters(actor: Actor, q: string, berkasId: number): Promise<{ arah: Arah; id: number; no_agenda: string; nomor: string | null; perihal: string; tanggal: string; jenis: string; sudah: boolean }[]>;
+  /** Surat yang dapat dimasukkan ke berkas, yang belum ada di berkas lebih dulu. `q` kosong = semua surat yang terlihat. */
+  searchLetters(actor: Actor, q: string, berkasId: number, page: { limit: number; offset: number }): Promise<{ items: { arah: Arah; id: number; no_agenda: string; nomor: string | null; perihal: string; tanggal: string; jenis: string; sudah: boolean }[]; total: number }>;
   /** Cari surat menurut nomor agenda atau nomor surat, untuk impor isi berkas. */
   letterByRef(actor: Actor, ref: string, arah: Arah | null): Promise<{ arah: Arah; id: number }[]>;
 }
@@ -424,6 +429,8 @@ export interface InsightQueries {
   notForwarded(): Promise<Row[]>;
   /** Surat masuk menunggu tinjauan dan surat keluar menunggu pemeriksaan penaklik. */
   awaitingReview(): Promise<Row[]>;
+  /** Surat masuk dan keluar yang terlihat oleh pengguna dan sedang berada di tahap yang menunggu tindakan seseorang. */
+  actionable(actor: Actor): Promise<{ masuk: Row[]; keluar: Row[] }>;
   lastNumber(): Promise<Row | null>;
   myTaskCounts(userId: number): Promise<Record<string, number>>;
   newDispositionsFor(actor: Actor): Promise<Row[]>;
@@ -470,6 +477,8 @@ export interface DocumentRenderer {
   /** Template menulis nomor sebagai {{nomor_surat}}/{{nomor_klasifikasi}}: {{nomor_surat}} cukup nomor urutnya. */
   nomorIsUrut(template: Buffer): boolean;
   toHtml(docx: Buffer): Promise<string>;
+  /** Halaman surat sebagai gambar (data URL), sama dengan hasil PDF; null bila tidak tersedia. */
+  toPages(docx: Buffer): Promise<string[] | null>;
   toPdf(docx: Buffer): Promise<Buffer>;
   defaultTemplates(): DefaultTemplate[];
 }

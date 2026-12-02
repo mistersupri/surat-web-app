@@ -12,10 +12,16 @@ export const useBranding = () => useContext(Ctx);
  * tanpa dipotong sudutnya) dan setinggi dua baris teks di sampingnya agar seimbang.
  * size "sm": kepala halaman ponsel, cukup nama tanpa keterangan agar tidak terpotong.
  */
-export function BrandMark({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
+export function BrandMark({ size = 'md', compact }: { size?: 'sm' | 'md' | 'lg'; compact?: boolean }) {
   const b = useBranding();
   const icon = { sm: 'size-8', md: 'size-10', lg: 'size-12' }[size];
   const name = { sm: 'text-base', md: 'text-[17px]', lg: 'text-2xl' }[size];
+  // Menu samping terlipat: hanya ikon, atau huruf pertama nama bila belum ada ikon.
+  if (compact) {
+    return b.ikonUrl
+      ? <img src={b.ikonUrl} alt={b.nama} className="size-9 shrink-0 object-contain" />
+      : <span aria-label={b.nama} className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary text-base font-bold text-primary-foreground">{b.nama.charAt(0).toUpperCase()}</span>;
+  }
   return (
     <span className="flex min-w-0 items-center gap-3">
       {b.ikonUrl && <img src={b.ikonUrl} alt="" className={`${icon} shrink-0 object-contain`} />}

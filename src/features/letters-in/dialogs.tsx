@@ -20,7 +20,7 @@ import { METODE, PRIORITAS, PRIORITAS_DISPOSISI, SIFAT, TINDAKAN } from '@/domai
 import { api } from '@/lib/api-client';
 import { plusDays, todayIso } from '@/lib/format';
 import { useRefValues } from '@/features/reference/api';
-import { InstansiUnitFields, KlasifikasiField } from '@/features/reference/pickers';
+import { InstansiUnitFields } from '@/features/reference/pickers';
 import { REF_KATEGORI } from '@/domain/reference';
 import { KEYS, useUnits, useUserOptions, type DispositionView, type LetterInDetail } from './api';
 import { can } from '@/domain/roles';
@@ -212,7 +212,7 @@ export function EditDialog({ data, ...o }: DialogProps & { data: LetterInDetail 
   const sifatList = useRefValues('sifat', SIFAT);
   const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
   const [f, setF] = useState({
-    no_surat: l.no_surat, kode_klasifikasi: l.kode_klasifikasi || '', tgl_surat: l.tgl_surat, asal: l.asal, instansi: l.instansi || '', unit_kerja: l.unit_kerja || '',
+    no_surat: l.no_surat, tgl_surat: l.tgl_surat, asal: l.asal, instansi: l.instansi || '', unit_kerja: l.unit_kerja || '',
     alamat: l.alamat || '', perihal: l.perihal, jenis: l.jenis, sifat: l.sifat, prioritas: l.prioritas, lampiran: l.lampiran || '', catatan: l.catatan || '',
   });
   const revisi = l.status === 'PERLU_REVISI';
@@ -226,8 +226,7 @@ export function EditDialog({ data, ...o }: DialogProps & { data: LetterInDetail 
     <ActionDialog {...o} title={revisi ? 'Revisi surat' : 'Ubah data surat'} description={revisi ? 'Perbaiki data sesuai catatan penaklik dan unggah berkas revisinya, lalu ajukan kembali.' : undefined}
       confirmLabel={revisi && ajukan ? 'Simpan dan Ajukan Kembali' : 'Simpan Perubahan'} pending={act.isPending} error={act.error?.message} onConfirm={() => act.mutate()}>
       <Field label="Perihal" required>{(p) => <Textarea {...p} value={f.perihal} onChange={s('perihal')} />}</Field>
-      <Field label="Nomor surat" required>{(p) => <Input {...p} value={f.no_surat} onChange={s('no_surat')} />}</Field>
-      <KlasifikasiField value={f.kode_klasifikasi} onChange={(v) => setF({ ...f, kode_klasifikasi: v })} />
+      <Field label="Nomor surat" required hint="Kode klasifikasi diambil dari nomor ini.">{(p) => <Input {...p} value={f.no_surat} onChange={s('no_surat')} />}</Field>
       <Field label="Tanggal surat" required>{(p) => <Input {...p} type="date" value={f.tgl_surat} onChange={s('tgl_surat')} />}</Field>
       <Field label="Jenis surat" required>{(p) => <Combobox {...p} value={f.jenis} onChange={(x) => s('jenis')({ target: { value: x } } as never)} options={(jenisList.includes(f.jenis) ? jenisList : [f.jenis, ...jenisList]).map((x) => ({ value: x }))} searchPlaceholder="Cari jenis surat…" />}</Field>
       <InstansiUnitFields instansiLabel="Instansi pengirim" unitLabel="Unit kerja pengirim" instansi={f.instansi} unit={f.unit_kerja}

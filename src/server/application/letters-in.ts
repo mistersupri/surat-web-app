@@ -8,7 +8,7 @@ import { DEFAULT_SLA, slaDue, type SlaConfig } from '@/domain/sla';
 import { formatTrackCode, newTrackCode, TRACK_EXPIRY_DAYS } from '@/domain/tracking';
 import { dateStr, int, oneOf, str, today } from '@/domain/validation';
 import { auditFor, runBulk, runRows, type Ctx, type Deps } from './context';
-import { klasifikasiValue, refValue } from './reference';
+import { klasifikasiOf, refValue } from './reference';
 import type { IncomingFile, LetterInFilter, Repos } from './ports';
 import { loadLetterIn, mentionedUsernames, recomputeStatus, saveAttachment } from './shared';
 
@@ -74,7 +74,7 @@ export async function create(d: Deps, ctx: Ctx, b: Body, files: IncomingFile[]) 
     sifat: await refValue(d.uow.read, 'sifat', b.sifat, 'Sifat surat', 'Biasa'),
     tgl_diterima: dateStr(b.tgl_diterima, 'Tanggal diterima'),
     jenis: await refValue(d.uow.read, 'jenis_surat', str(b.jenis, 'Jenis surat', { max: 60, required: false }), 'Jenis surat', 'Surat Dinas'),
-    kode_klasifikasi: await klasifikasiValue(d.uow.read, b.kode_klasifikasi),
+    kode_klasifikasi: await klasifikasiOf(d.uow.read, b.no_surat, b.kode_klasifikasi),
   };
   if (data.tgl_diterima < data.tgl_surat) throw invalid('Tanggal diterima tidak boleh sebelum tanggal surat');
   for (const f of files) d.files.validate(f);
@@ -123,7 +123,7 @@ export async function update(d: Deps, ctx: Ctx, id: number, b: Body, files: Inco
       ...letterBody(b, { creating: false }),
       sifat: await refValue(r, 'sifat', b.sifat, 'Sifat surat'),
       jenis: await refValue(r, 'jenis_surat', str(b.jenis, 'Jenis surat', { max: 60, required: false }), 'Jenis surat', li.jenis),
-      kode_klasifikasi: await klasifikasiValue(r, b.kode_klasifikasi),
+      kode_klasifikasi: await klasifikasiOf(r, b.no_surat, b.kode_klasifikasi),
     };
     await r.lettersIn.updateMeta(id, { ...data, sla_due: slaDue(await slaConfig(r), data.prioritas, li.tgl_diterima) });
     for (const f of files) {

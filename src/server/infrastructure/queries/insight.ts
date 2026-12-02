@@ -70,6 +70,19 @@ export const insightQueries = (db: Db): InsightQueries => ({
       UNION ALL (SELECT 'keluar', lo.id, lo.no_agenda, lo.perihal, lo.tujuan, lo.tgl_surat FROM letters_out lo WHERE lo.status='DICATAT' AND lo.deleted_at IS NULL)
       ORDER BY tanggal, id LIMIT 12`) as never,
   notForwarded: () => db.all(`SELECT li.id,li.no_agenda,li.perihal,li.asal,li.tgl_diterima FROM letters_in li WHERE li.status IN ('DITERIMA','PERLU_REVISI') AND li.deleted_at IS NULL ORDER BY li.id LIMIT 12`) as never,
+  async actionable(actor) {
+    const vi = visibleLettersIn(actor, 'li');
+    const vo = visibleLettersOut(actor, 'lo');
+    const masuk = await db.all(
+      `SELECT li.id,li.no_agenda,li.perihal,li.asal AS pihak,li.status,li.sifat,li.prioritas,li.tgl_diterima AS tanggal,${DL} AS deadline
+         FROM letters_in li WHERE ${vi.sql} AND li.status IN ('DITERIMA','PERLU_REVISI','MENUNGGU_TINJAUAN','MENUNGGU_DISPOSISI')
+        ORDER BY li.tgl_diterima, li.id LIMIT 200`, vi.params);
+    const keluar = await db.all(
+      `SELECT lo.id,lo.no_agenda,lo.perihal,lo.tujuan AS pihak,lo.status,lo.created_by,lo.tgl_surat AS tanggal
+         FROM letters_out lo WHERE ${vo.sql} AND lo.status IN ('DICATAT','REVISI_PENAKLIK','PEMERIKSAAN_PEJABAT','REVISI_PEJABAT','MENUNGGU_TTD','SELESAI')
+        ORDER BY lo.tgl_surat, lo.id LIMIT 200`, vo.params);
+    return { masuk: masuk as never, keluar: keluar as never };
+  },
   lastNumber: () => db.one('SELECT nomor_surat, no_agenda, id FROM letters_out WHERE deleted_at IS NULL AND nomor_surat IS NOT NULL ORDER BY id DESC LIMIT 1'),
   myTaskCounts: async (userId) => (await db.one(
     `SELECT
