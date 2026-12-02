@@ -11,6 +11,7 @@ import { api } from '@/lib/api-client';
 import { todayIso } from '@/lib/format';
 import { useLetterIn } from '@/features/letters-in/api';
 import { RecordForm, recordBody, type RecordValues } from './record-form';
+import { can } from '@/domain/roles';
 
 /**
  * Catat surat keluar dari seksi (atau surat lama yang sudah ditandatangani). Isian dapat datang dari surat masuk (?dari=, surat balasan) atau dari
@@ -46,7 +47,7 @@ export function NewLetterOutPage() {
         <Button asChild variant="outline"><Link href={dari ? `/buat-surat?dari=${dari}` : '/buat-surat'}><FilePenLineIcon aria-hidden /> Belum ada suratnya? Buat dari Template</Link></Button>
       </PageHeader>
       {dari && src.isPending ? <Loading /> : (
-        <RecordForm key={l?.id || 0} initial={initial} withFiles allowSudahTtd={['tu', 'superadmin'].includes(user.role)} pending={create.isPending} submitLabel="Simpan dan Ajukan Pemeriksaan"
+        <RecordForm key={l?.id || 0} initial={initial} withFiles allowSudahTtd={can.recordOld(user)} pending={create.isPending} submitLabel="Simpan dan Ajukan Pemeriksaan"
           onSubmit={(values, files) => create.mutate({ values, files })}
           cancel={<Button asChild variant="outline" className="no-underline"><Link href="/surat-keluar">Batal</Link></Button>} />
       )}

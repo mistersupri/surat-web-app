@@ -1,5 +1,5 @@
 import { conflict, forbidden, invalid, isAppError } from '@/domain/errors';
-import { can, type Actor } from '@/domain/roles';
+import { can, PERMISSIONS, type Actor } from '@/domain/roles';
 import { oneOf, str } from '@/domain/validation';
 import { auditFor, type Ctx, type Deps } from './context';
 import type { DrivePending, GoogleAuth, SheetTable } from './ports';
@@ -226,7 +226,7 @@ export async function test(d: Deps, ctx: Ctx) {
 /* ---------- Sinkronisasi ---------- */
 
 /** Pelaku sistem untuk membaca seluruh data saat menyusun spreadsheet. */
-const SYSTEM: Actor = { id: 0, username: 'sistem', nama: 'Sinkronisasi Google', role: 'superadmin', unit_id: null };
+const SYSTEM: Actor = { id: 0, username: 'sistem', nama: 'Sinkronisasi Google', roles: [{ kode: 'superadmin', nama: 'Admin Sistem' }], permissions: PERMISSIONS, unit_id: null };
 
 async function sheetTables(d: Deps): Promise<SheetTable[]> {
   const ctx: Ctx = { actor: SYSTEM, ip: null, baseUrl: '' };

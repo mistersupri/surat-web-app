@@ -82,7 +82,7 @@ Sesuai MVP dan sebagian P1 PRD:
 
 - Login, sesi, peran dan izin per aksi, audit log tak terhapus.
 - **Alur persuratan** (lihat bagian khusus di bawah): surat masuk ditinjau penaklik, dibuatkan surat disposisi, diserahkan ke pejabat/koordinator lalu ke seksi; surat keluar dari seksi diperiksa penaklik, diparaf pejabat, ditandatangani kepala instansi lewat sekretaris pimpinan, lalu selesai.
-- **Peran** (menu Peran, admin): daftar peran beserta tugasnya dalam alur, anggotanya, dan penetapan peran ke pengguna (satu per satu atau banyak sekaligus).
+- **Peran dan izin** (menu Peran, admin): peran adalah kumpulan izin berupa ceklis (mis. mencatat surat masuk, memaraf surat keluar, melihat laporan). Admin dapat mengubah izin tiap peran, membuat peran baru, dan menghapus peran yang tidak dipakai. Satu pengguna boleh memegang beberapa peran; izinnya digabung dan berlaku pada tindakan berikutnya tanpa masuk ulang. Peran Admin Sistem terkunci (selalu semua izin), dan sistem menolak perubahan yang menyisakan nol akun admin aktif. Peran bawaan (Tata Usaha, Penaklik, Pimpinan, Sekretaris Pimpinan, Pejabat, Pelaksana, Pemantau) dibuat sekali dan boleh diubah. Impor pengguna menerima beberapa peran dipisah koma.
 - **Hapus dan nonaktifkan**: surat masuk dan keluar dipindah ke **Tempat Sampah** (soft delete, dapat dipulihkan; hapus permanen hanya admin). Instansi, unit kerja, klasifikasi, data referensi, pengguna, template, dan berkas arsip dapat **dihapus bila belum dipakai**; yang sudah dipakai ditolak dengan alasan dan cukup **dinonaktifkan** agar data lama tetap utuh.
 - Surat masuk: catat dari **foto atau PDF (OCR, Gemini AI bila diaktifkan)**, manual, atau **impor Excel**; jenis surat (terbaca dari judul surat), instansi dan unit kerja pengirim, klasifikasi arsip; nomor agenda otomatis (`SM-2026-000125`), SLA dan indikator sisa waktu, kode QR, lembar disposisi cetak.
 - **Kode QR tanpa login**: QR di lembar disposisi membawa pegawai yang sudah masuk ke suratnya, sedangkan orang lain (mis. pengirim) dibawa ke halaman lacak umum. Tidak ada yang diminta masuk atau membuat akun.
@@ -136,7 +136,7 @@ Surat keluar:
 4. Surat fisik berparaf diserahkan ke **sekretaris pimpinan** untuk ditandatangani kepala instansi (*Menunggu tanda tangan*).
 5. **Sekretaris pimpinan** (atau TU) mengunggah pindaian surat bertanda tangan dan mengisi nomor bila belum ada. Status **Selesai**. Pengiriman ke tujuan boleh dicatat setelahnya.
 
-Setiap langkah tercatat di riwayat surat dan notifikasi dikirim ke pemegang peran berikutnya. Peran **Penaklik** dan **Sekretaris Pimpinan** ditetapkan admin di menu **Peran**. Akun yang sudah ada tidak berubah; surat keluar lama yang sudah dipindai bertanda tangan menjadi *Selesai*, yang lain *Dicatat*.
+Setiap langkah tercatat di riwayat surat dan notifikasi dikirim ke pemegang peran berikutnya. Peran **Penaklik** dan **Sekretaris Pimpinan** (dan peran lain) ditetapkan admin di menu **Peran** atau **Pengguna**. Akun yang sudah ada tidak berubah; surat keluar lama yang sudah dipindai bertanda tangan menjadi *Selesai*, yang lain *Dicatat*.
 
 ## OCR surat masuk dari foto
 

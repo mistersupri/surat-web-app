@@ -2,7 +2,7 @@ import { forbidden, invalid } from '@/domain/errors';
 import { BULAN } from '@/domain/calendar';
 import { isFinished, STATUS_IN, type StatusIn } from '@/domain/letter-in';
 import { STATUS_OUT, type StatusOut } from '@/domain/letter-out';
-import { can, is } from '@/domain/roles';
+import { can } from '@/domain/roles';
 import { slaIndicator } from '@/domain/sla';
 import { dateStr, int, oneOf } from '@/domain/validation';
 import type { Ctx, Deps } from './context';
@@ -13,8 +13,8 @@ export async function dashboard(d: Deps, ctx: Ctx) {
   const q = d.uow.read.insightQueries;
   const u = ctx.actor;
   const year = new Date().getFullYear();
-  const out: Record<string, unknown> = { role: u.role, counts: await q.countsIn(u, year), keluar: await q.countsOut(u, year) };
-  if (is(u, 'pimpinan', 'superadmin')) {
+  const out: Record<string, unknown> = { roles: u.roles, counts: await q.countsIn(u, year), keluar: await q.countsOut(u, year) };
+  if (can.approve(u)) {
     const [perlu, perhatian, monthly, perUnit, avg] = await Promise.all([
       q.awaitingDisposition(), q.tasksNeedingAttention(), q.monthly(year), q.perUnit(), q.averageDaysToFinish(),
     ]);
@@ -24,13 +24,13 @@ export async function dashboard(d: Deps, ctx: Ctx) {
       per_unit: perUnit, rata_hari_selesai: avg,
     });
   }
-  if (is(u, 'tu', 'superadmin')) {
+  if (can.manageIn(u)) {
     const [antrian, nomor, monthly] = await Promise.all([q.notForwarded(), q.lastNumber(), q.monthly(year)]);
     Object.assign(out, { antrian_tu: antrian, nomor_terakhir: nomor });
     if (!out.per_bulan) out.per_bulan = BULAN.map((nama, i) => ({ bulan: nama.slice(0, 3), masuk: monthly.masuk[i + 1] || 0, selesai: monthly.selesai[i + 1] || 0 }));
   }
-  if (is(u, 'penaklik', 'superadmin')) out.antrian_tinjau = await q.awaitingReview();
-  if (!is(u, 'viewer')) {
+  if (can.tinjau(u)) out.antrian_tinjau = await q.awaitingReview();
+  if (can.work(u)) {
     const [tugas, disp, terdekat] = await Promise.all([q.myTaskCounts(u.id), q.newDispositionsFor(u), q.myNearestTasks(u.id)]);
     Object.assign(out, { tugas_saya: tugas, disposisi_baru: disp, tugas_terdekat: terdekat.map((x) => ({ ...x, sla: slaIndicator(x.deadline) })) });
   }

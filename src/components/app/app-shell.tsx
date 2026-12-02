@@ -19,12 +19,12 @@ function useCounts() {
   const user = useUser();
   const d = useDashboard().data;
   const n = useNotifications().data;
-  const leader = ['pimpinan', 'superadmin'].includes(user.role);
+  const leader = can.approve(user);
   return {
-    masuk: leader ? d?.counts?.menunggu_disposisi : user.role === 'tu' ? d?.counts?.belum_diteruskan : 0,
+    masuk: leader ? d?.counts?.menunggu_disposisi : can.manageIn(user) ? d?.counts?.belum_diteruskan : 0,
     kerja: (d?.disposisi_baru?.length || 0) + (d?.tugas_saya?.terlambat || 0) + (d?.tugas_saya?.hari_ini || 0),
     // Surat keluar yang belum dikirim, untuk yang mengurus pengiriman (TU dan admin).
-    keluar: ['tu', 'superadmin'].includes(user.role) ? d?.keluar?.belum_dikirim : 0,
+    keluar: can.manageIn(user) ? d?.keluar?.belum_dikirim : 0,
     notif: n?.unread || 0,
   };
 }

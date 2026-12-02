@@ -4,7 +4,7 @@
  * Arah ketergantungan: infrastructure -> application -> domain, tidak pernah sebaliknya.
  */
 import type { Instansi, InstansiOption, Klasifikasi, RefItem, RefKategori } from '@/domain/reference';
-import type { Actor, Role } from '@/domain/roles';
+import type { Actor, RoleRef, Permission } from '@/domain/roles';
 import type { Disposition, KategoriDokumen, LetterIn, StageCounts, StatusIn } from '@/domain/letter-in';
 import type { LetterOut, StatusOut, TemplateField } from '@/domain/letter-out';
 import type { ChecklistItem, Task, TaskStatus } from '@/domain/task';
@@ -15,7 +15,7 @@ export interface Page<T = Row> { items: T[]; total: number; page: number; pageSi
 export interface IdList { ids: number[]; total: number; terpotong: boolean }
 /** Parameter kueri mentah untuk halaman dan urutan (page, pageSize, sort, dir). */
 export type PageQuery = Record<string, string | undefined>;
-export interface Visible { id: number; role: Role; unit_id: number | null }
+export interface Visible { id: number; permissions: readonly Permission[]; unit_id: number | null }
 
 /** File yang diterima dari formulir unggah. */
 export interface IncomingFile { name: string; type: string; buffer: Buffer }
@@ -31,6 +31,7 @@ export interface UnitOfWork {
 
 export interface Repos {
   users: UsersRepo;
+  roles: RolesRepo;
   sessions: SessionsRepo;
   units: UnitsRepo;
   settings: SettingsRepo;
@@ -104,9 +105,29 @@ export interface InstansiRepo {
 }
 
 export interface LoginUser extends Actor { aktif: boolean; password_hash: string }
-export interface NewUser { username: string; nama: string; nip: string | null; pangkat: string | null; jabatan: string | null; email: string | null; role: Role; unit_id: number | null; password_hash: string }
-export interface UserChanges { nama: string; nip: string | null; pangkat: string | null; jabatan: string | null; email: string | null; role: Role; unit_id: number | null; aktif: boolean }
+export interface NewUser { username: string; nama: string; nip: string | null; pangkat: string | null; jabatan: string | null; email: string | null; role_ids: number[]; unit_id: number | null; password_hash: string }
+export interface UserChanges { nama: string; nip: string | null; pangkat: string | null; jabatan: string | null; email: string | null; unit_id: number | null; aktif: boolean }
 export interface UserFilter { roles: string[]; unit: number | null; aktif: boolean | null; q?: string }
+
+export interface RoleRecord { id: number; kode: string; nama: string; ringkas: string; izin: Permission[]; terkunci: boolean; anggota: number }
+export interface RolesRepo {
+  list(): Promise<RoleRecord[]>;
+  byId(id: number): Promise<RoleRecord | null>;
+  byIds(ids: number[]): Promise<RoleRecord[]>;
+  idByKode(kode: string): Promise<number | null>;
+  kodeExists(kode: string): Promise<boolean>;
+  namaExists(nama: string, exceptId?: number): Promise<boolean>;
+  insert(r: { kode: string; nama: string; ringkas: string; izin: Permission[] }): Promise<number>;
+  update(id: number, r: { nama: string; ringkas: string; izin: Permission[] }): Promise<void>;
+  remove(id: number): Promise<void>;
+  /** Jumlah pengguna (aktif atau tidak) yang memegang peran. */
+  usage(id: number): Promise<number>;
+  /** Anggota aktif suatu peran (untuk halaman Peran). */
+  members(id: number): Promise<{ id: number; username: string; nama: string; jabatan: string | null; unit_nama: string | null }[]>;
+  /** Tambah atau cabut satu peran dari banyak pengguna sekaligus. */
+  grant(roleId: number, userId: number): Promise<void>;
+  revoke(roleId: number, userId: number): Promise<void>;
+}
 
 export interface UsersRepo {
   findForLogin(username: string): Promise<LoginUser | null>;
@@ -117,8 +138,9 @@ export interface UsersRepo {
   signer(id: number): Promise<{ nama: string; jabatan: string | null; nip: string | null; pangkat: string | null } | null>;
   isActive(id: number): Promise<boolean>;
   isSigner(id: number): Promise<boolean>;
-  activeIdsByRole(roles: Role[]): Promise<number[]>;
-  /** Pejabat aktif dalam unit; bila tidak ada, semua anggota aktif unit. */
+  /** Pengguna aktif yang memegang salah satu izin (lewat peran apa pun). */
+  activeIdsByPermission(izin: Permission[]): Promise<number[]>;
+  /** Pemegang izin unit.kepala aktif dalam unit; bila tidak ada, semua anggota aktif unit. */
   unitRecipients(unitId: number): Promise<number[]>;
   byUsernames(names: string[]): Promise<Visible[]>;
   options(): Promise<Row[]>;
@@ -128,13 +150,14 @@ export interface UsersRepo {
   insert(u: NewUser): Promise<number>;
   update(id: number, u: UserChanges): Promise<boolean>;
   setActive(id: number, aktif: boolean): Promise<boolean>;
-  setRole(id: number, role: Role): Promise<boolean>;
-  /** Jumlah akun aktif dengan peran tertentu. */
-  countActiveByRole(role: Role): Promise<number>;
+  /** Ganti seluruh peran seorang pengguna. */
+  setRoles(id: number, roleIds: number[]): Promise<void>;
+  /** Peran seorang pengguna. */
+  rolesOf(id: number): Promise<RoleRef[]>;
+  /** Jumlah akun aktif yang memegang izin tertentu, dengan atau tanpa akun tertentu. */
+  countActiveWithPermission(izin: Permission, except?: number): Promise<number>;
   /** Hapus akun yang belum punya riwayat; 'dipakai' bila sudah tercatat di surat, disposisi, tugas, atau audit. */
   remove(id: number): Promise<'ok' | 'dipakai' | 'tidak_ada'>;
-  /** Anggota per peran, untuk halaman Peran. */
-  roleCounts(): Promise<Record<string, number>>;
   count(): Promise<number>;
   idByUsername(username: string): Promise<number | null>;
 }

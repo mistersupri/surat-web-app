@@ -98,7 +98,7 @@ test('data induk: hapus bila belum dipakai, selain itu ditolak dengan saran meno
   const u = await s.admin.post('/api/units', { nama: 'Seksi Uji Kosong', kode: 'SUK' });
   await s.admin.call('DELETE', `/api/units/${u.id}`);
   // Pengguna: akun baru tanpa riwayat dapat dihapus; yang punya riwayat tidak
-  const nu = await s.admin.post('/api/users', { username: 'uji.hapus', nama: 'Uji Hapus', role: 'pelaksana', password: 'RahasiaUji123' });
+  const nu = await s.admin.post('/api/users', { username: 'uji.hapus', nama: 'Uji Hapus', roles: ['pelaksana'], password: 'RahasiaUji123' });
   await s.admin.call('DELETE', `/api/users/${nu.id}`);
   const users = await s.admin.get('/api/users/options');
   await expectStatus(s.admin.call('DELETE', `/api/users/${users.find((x: any) => x.username === 'andi').id}`), 409);
@@ -115,25 +115,60 @@ test('template: dapat dihapus bila belum dipakai surat', async () => {
   await expectStatus(s.tu.call('DELETE', `/api/templates/${list[1].id}`), 403);
 });
 
-test('peran: halaman peran, penetapan ke pengguna, dan pengamanan admin terakhir', async () => {
-  const roles = await s.admin.get('/api/peran');
-  assert.deepEqual(roles.map((r: any) => r.role), ['superadmin', 'tu', 'penaklik', 'pimpinan', 'sekretaris', 'pejabat', 'pelaksana', 'viewer']);
-  assert.ok(roles.find((r: any) => r.role === 'penaklik').anggota.some((m: any) => m.username === 'penaklik'));
+test('peran: ceklis izin, buat dan ubah peran, beberapa peran per pengguna, dan pengamanan admin', async () => {
+  const d = await s.admin.get('/api/peran');
+  assert.ok(d.katalog.length > 10 && d.kelompok.length > 3);
+  assert.deepEqual(d.peran.map((r: any) => r.kode).sort(), ['pejabat', 'pelaksana', 'penaklik', 'pimpinan', 'sekretaris', 'superadmin', 'tu', 'viewer']);
+  const byKode = (k: string) => d.peran.find((r: any) => r.kode === k);
+  assert.ok(byKode('penaklik').anggota_daftar.some((m: any) => m.username === 'penaklik'));
+  assert.equal(byKode('superadmin').terkunci, true);
+  assert.ok(byKode('penaklik').izin.includes('surat.tinjau'));
   await expectStatus(s.tu.get('/api/peran'), 403);
-  const nu = await s.admin.post('/api/users', { username: 'calon.penaklik', nama: 'Calon Penaklik', role: 'pelaksana', password: 'RahasiaUji123' });
+
+  // Satu pengguna dengan dua peran: izinnya digabung, dan berlaku seketika tanpa masuk ulang.
+  const nu = await s.admin.post('/api/users', { username: 'calon.penaklik', nama: 'Calon Penaklik', role_ids: [byKode('pelaksana').id], password: 'RahasiaUji123' });
   const baru = await new S(url, 'calon.penaklik').login('RahasiaUji123');
-  await expectStatus(baru.post('/api/letters-in/1/tinjau', { aksi: 'setuju' }), 403);
-  const r = await s.admin.post('/api/peran/tetapkan', { role: 'penaklik', ids: [nu.id] });
+  const izinAwal = (await baru.get('/api/auth/me')).user.permissions;
+  assert.ok(izinAwal.includes('keluar.tulis') && !izinAwal.includes('surat.tinjau'));
+  const r = await s.admin.post('/api/peran/tetapkan', { role_id: byKode('penaklik').id, ids: [nu.id], aksi: 'tambah' });
   assert.equal(r.ok, 1);
-  // Sesi lama dihentikan; peran baru berlaku setelah masuk ulang.
-  assert.equal((await baru.get('/api/auth/me')).user ?? null, null);
-  const relog = await new S(url, 'calon.penaklik').login('RahasiaUji123');
-  assert.equal((await relog.get('/api/auth/me')).user.role, 'penaklik');
+  const gabung = (await baru.get('/api/auth/me')).user;
+  assert.deepEqual(gabung.roles.map((x: any) => x.kode).sort(), ['pelaksana', 'penaklik']);
+  assert.ok(gabung.permissions.includes('keluar.tulis') && gabung.permissions.includes('surat.tinjau'));
+  assert.equal((await s.admin.post('/api/peran/tetapkan', { role_id: byKode('penaklik').id, ids: [nu.id], aksi: 'cabut' })).ok, 1);
+  assert.ok(!(await baru.get('/api/auth/me')).user.permissions.includes('surat.tinjau'));
+
+  // Pengaman: akun sendiri, peran tak dikenal, dan bukan admin.
   const self = (await s.admin.get('/api/users/options')).find((x: any) => x.username === 'admin').id;
-  const bad = await s.admin.post('/api/peran/tetapkan', { role: 'viewer', ids: [self] });
-  assert.equal(bad.gagal, 1);
-  await expectStatus(s.admin.post('/api/peran/tetapkan', { role: 'ngawur', ids: [self] }), 400);
-  await expectStatus(s.tu.post('/api/peran/tetapkan', { role: 'viewer', ids: [self] }), 403);
+  assert.equal((await s.admin.post('/api/peran/tetapkan', { role_id: byKode('viewer').id, ids: [self], aksi: 'tambah' })).gagal, 1);
+  assert.equal((await s.admin.post('/api/peran/tetapkan', { role_id: 99999, ids: [nu.id], aksi: 'tambah' })).gagal, 1);
+  await expectStatus(s.tu.post('/api/peran/tetapkan', { role_id: byKode('viewer').id, ids: [self] }), 403);
+  await expectStatus(s.admin.put(`/api/users/${self}`, { nama: 'Admin Sistem', role_ids: [byKode('pelaksana').id] }), 400);
+  await expectStatus(s.admin.put(`/api/users/${nu.id}`, { nama: 'Calon Penaklik', role_ids: [] }), 400);
+
+  // Peran baru: dibuat, diubah, nama ganda dan izin asing ditolak, yang terkunci tidak dapat diubah, hapus hanya bila tidak dipakai.
+  const p = await s.admin.post('/api/peran', { nama: 'Operator Arsip', ringkas: 'Hanya arsip', izin: ['arsip.kelola', 'dokumen.buka'] });
+  assert.match(p.kode, /^operator-arsip/);
+  await expectStatus(s.admin.post('/api/peran', { nama: 'operator arsip', izin: [] }), 409);
+  await expectStatus(s.admin.post('/api/peran', { nama: 'Ngawur', izin: ['terbang.bebas'] }), 400);
+  await expectStatus(s.tu.post('/api/peran', { nama: 'Peran TU', izin: [] }), 403);
+  await s.admin.post('/api/peran/tetapkan', { role_id: p.id, ids: [nu.id], aksi: 'tambah' });
+  assert.ok((await baru.get('/api/auth/me')).user.permissions.includes('arsip.kelola'));
+  await s.admin.put(`/api/peran/${p.id}`, { nama: 'Operator Arsip', ringkas: 'Hanya arsip', izin: ['dokumen.buka'] });
+  assert.ok(!(await baru.get('/api/auth/me')).user.permissions.includes('arsip.kelola'));
+  await expectStatus(s.admin.put(`/api/peran/${byKode('superadmin').id}`, { nama: 'Admin Sistem', izin: [] }), 403);
+  await expectStatus(s.admin.call('DELETE', `/api/peran/${byKode('superadmin').id}`), 403);
+  await expectStatus(s.admin.call('DELETE', `/api/peran/${p.id}`), 409);
+  await s.admin.post('/api/peran/tetapkan', { role_id: p.id, ids: [nu.id], aksi: 'cabut' });
+  await s.admin.call('DELETE', `/api/peran/${p.id}`);
+  assert.ok(!(await s.admin.get('/api/peran')).peran.some((x: any) => x.id === p.id));
+
+  // Mencabut izin admin dari peran hingga tak ada admin tersisa ditolak.
+  const adm = await s.admin.post('/api/peran', { nama: 'Pengelola', izin: ['admin'] });
+  await s.admin.post('/api/peran/tetapkan', { role_id: adm.id, ids: [nu.id], aksi: 'tambah' });
+  assert.ok((await baru.get('/api/auth/me')).user.permissions.includes('admin'));
+  await s.admin.put(`/api/peran/${adm.id}`, { nama: 'Pengelola', izin: ['dokumen.buka'] });
+  assert.ok(!(await baru.get('/api/auth/me')).user.permissions.includes('admin'));
 });
 
 test('pola nomor surat: {klasifikasi} diterima, bagian tak dikenal ditolak, {kode} lama dinormalkan', async () => {

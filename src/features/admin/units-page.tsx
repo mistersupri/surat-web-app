@@ -18,6 +18,7 @@ import { useUser } from '@/components/app/user-context';
 import { useUnits, type UnitOption } from '@/features/letters-in/api';
 import { useInstansiOptions } from '@/features/reference/api';
 import { api } from '@/lib/api-client';
+import { can } from '@/domain/roles';
 
 const KEYS = ['units', 'user-options', 'instansi', 'instansi-options'];
 
@@ -58,7 +59,7 @@ export function UnitsPage() {
                   </div>
                   <div className="flex gap-2">
                     <Button variant="outline" onClick={() => setEdit(u)}>Ubah</Button>
-                    {user.role === 'superadmin' && <Button variant="destructive" onClick={() => setDel(u)} aria-label={`Hapus ${u.nama}`}>Hapus</Button>}
+                    {can.admin(user) && <Button variant="destructive" onClick={() => setDel(u)} aria-label={`Hapus ${u.nama}`}>Hapus</Button>}
                   </div>
                 </CardContent></Card></li>
               ))}

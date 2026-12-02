@@ -235,7 +235,7 @@ test('pengingat tenggat: H-1 dan terlambat membuat notifikasi tanpa duplikat, te
   await pool.query(`UPDATE tasks SET deadline = current_date - 2 WHERE id=$1`, [t.id]);
   await runReminders();
   const late = (await pool.query(`SELECT user_id FROM notifications WHERE dedupe_key LIKE $1`, [`esk:${t.id}:%`])).rows;
-  const pimpinanId = users.find((u) => u.role === 'pimpinan').id;
+  const pimpinanId = users.find((u) => u.roles.some((r) => r.kode === 'pimpinan')).id;
   assert.ok(late.some((x) => x.user_id === pimpinanId), 'pimpinan menerima eskalasi');
 });
 

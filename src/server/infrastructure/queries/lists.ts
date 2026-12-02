@@ -1,4 +1,4 @@
-import type { Actor } from '@/domain/roles';
+import { has, type Actor } from '@/domain/roles';
 import { csvList } from '@/domain/validation';
 import type {
   DispositionFilter, LetterInFilter, LetterInListRow, LetterOutFilter, LetterOutListRow, ListQueries, Repos, TaskFilter, TaskListRow,
@@ -68,7 +68,7 @@ export const lettersInQueries = (db: Db): ListQueries<LetterInFilter, LetterInLi
 function dispWhere(actor: Actor, f: DispositionFilter) {
   const w = new Where(visibleLettersIn(actor, 'li'));
   if (f.scope === 'saya') {
-    w.addEach('(d.to_user_id=? OR (d.to_unit_id=? AND ?::boolean))', actor.id, actor.unit_id ?? 0, actor.role === 'pejabat');
+    w.addEach('(d.to_user_id=? OR (d.to_unit_id=? AND ?::boolean))', actor.id, actor.unit_id ?? 0, has(actor, 'unit.kepala'));
   }
   const st = csvList(f.status);
   if (st.length) w.add('d.status = ANY(?)', st);

@@ -1,5 +1,5 @@
 import type { Actor } from './roles';
-import { can, is } from './roles';
+import { can } from './roles';
 import { slaIndicator, type Prioritas } from './sla';
 
 /** Surat masuk adalah satu urusan (case): disposisi, tugas, dokumen, dan balasan menempel padanya. */
@@ -93,7 +93,7 @@ export interface Disposition {
 export function holdsDisposition(user: Actor, d: Pick<Disposition, 'status' | 'to_user_id' | 'to_unit_id'>): boolean {
   if (d.status === 'DIKEMBALIKAN') return false;
   if (d.to_user_id === user.id) return true;
-  return Boolean(d.to_unit_id && d.to_unit_id === user.unit_id && is(user, 'pejabat'));
+  return Boolean(d.to_unit_id && d.to_unit_id === user.unit_id && can.unitHead(user));
 }
 
 /**
@@ -161,7 +161,7 @@ export const indicatorFor = (letter: Pick<LetterIn, 'status'>, deadline: string 
 /** Tindakan yang tersedia untuk pengguna ini pada surat ini. */
 export function letterInAbilities(user: Actor, letter: Pick<LetterIn, 'status'>, holds: Disposition[], tasks: { pic_user_id: number }[]) {
   const finished = isFinished(letter.status);
-  const viewer = is(user, 'viewer');
+  const viewer = !can.work(user);
   return {
     edit: can.manageIn(user) && ['DITERIMA', 'PERLU_REVISI', 'MENUNGGU_DISPOSISI'].includes(letter.status),
     /** TU mengajukan surat (baru atau yang sudah direvisi) untuk ditinjau penaklik. */
@@ -169,17 +169,17 @@ export function letterInAbilities(user: Actor, letter: Pick<LetterIn, 'status'>,
     tinjau: can.tinjau(user) && letter.status === 'MENUNGGU_TINJAUAN',
     disposisi: !finished && !PRA_DISPOSISI.includes(letter.status) && (can.dispose(user) || holds.length > 0),
     terima: holds.some((d) => d.status === 'BARU'),
-    tugaskan: !finished && can.assign(user) && (is(user, 'superadmin', 'pimpinan') || holds.length > 0),
-    balas: !finished && !viewer && (can.manageIn(user) || is(user, 'pejabat', 'pelaksana') || can.dispose(user)),
+    tugaskan: !finished && can.assign(user) && (can.approve(user) || holds.length > 0),
+    balas: !finished && !viewer && (can.manageIn(user) || can.unitHead(user) || can.assignable(user) || can.dispose(user)),
     upload: !finished && !viewer,
     komentar: !viewer,
-    konfirmasi: !finished && !viewer && (!is(user, 'pelaksana') || tasks.some((t) => t.pic_user_id === user.id)),
-    selesaikan: !finished && is(user, 'superadmin', 'tu', 'pimpinan', 'pejabat'),
+    konfirmasi: !finished && !viewer && (can.confirmAny(user) || tasks.some((t) => t.pic_user_id === user.id)),
+    selesaikan: !finished && can.finishIn(user),
     arsipkan: letter.status === 'SELESAI' && can.manageIn(user),
-    hapus: is(user, 'superadmin') || (can.manageIn(user) && ['DITERIMA', 'PERLU_REVISI'].includes(letter.status)),
+    hapus: can.admin(user) || (can.manageIn(user) && ['DITERIMA', 'PERLU_REVISI'].includes(letter.status)),
     cetak: can.manageIn(user) || can.dispose(user) || holds.length > 0,
-    lacak: is(user, 'superadmin', 'tu', 'pimpinan'),
-    aturLacak: is(user, 'superadmin', 'tu'),
+    lacak: can.track(user),
+    aturLacak: can.manageIn(user),
   };
 }
 export type LetterInAbilities = ReturnType<typeof letterInAbilities>;

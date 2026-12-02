@@ -209,5 +209,5 @@ test('impor pengguna dan unit kerja', async () => {
   assert.match(users.results[1].error, /Peran "raja" tidak dikenal/);
   assert.match(users.results[2].error, /Kode unit "TIDAKADA" tidak ditemukan/);
   const citra = await new S(url, 'citra.uji').login('RahasiaUji123');
-  assert.equal((await citra.get('/api/auth/me')).user.role, 'pelaksana');
+  assert.deepEqual((await citra.get('/api/auth/me')).user.roles.map((r: any) => r.kode), ['pelaksana']);
 });

@@ -18,7 +18,7 @@ import { Async, Empty } from '@/components/app/states';
 import { Deadline, Stamp, StatusIn } from '@/components/app/status';
 import { useListState, type ListState } from '@/components/app/use-list-state';
 import { useUser } from '@/components/app/user-context';
-import { can } from '@/domain/roles';
+import { can, type PublicUser } from '@/domain/roles';
 import { REF_KATEGORI } from '@/domain/reference';
 import { KlasifikasiField } from '@/features/reference/pickers';
 import { fmtDate } from '@/lib/format';
@@ -29,8 +29,8 @@ type View = 'semua' | 'perlu' | 'proses' | 'terlambat' | 'selesai';
 
 const PROSES = 'MENUNGGU_TINJAUAN,PERLU_REVISI,MENUNGGU_DISPOSISI,DIDISPOSISIKAN,SEDANG_DIPROSES,MENUNGGU_KONFIRMASI,MENUNGGU_PERSETUJUAN';
 
-function paramsFor(view: View, role: string): Record<string, string> {
-  if (view === 'perlu') return role === 'tu' ? { antrian: 'belum_diteruskan' } : role === 'penaklik' ? { antrian: 'tinjau' } : { status: 'MENUNGGU_DISPOSISI' };
+function paramsFor(view: View, user: PublicUser): Record<string, string> {
+  if (view === 'perlu') return can.approve(user) ? { status: 'MENUNGGU_DISPOSISI' } : can.manageIn(user) ? { antrian: 'belum_diteruskan' } : can.tinjau(user) ? { antrian: 'tinjau' } : { status: 'MENUNGGU_DISPOSISI' };
   if (view === 'proses') return { status: PROSES };
   if (view === 'terlambat') return { antrian: 'terlambat' };
   if (view === 'selesai') return { status: 'SELESAI,DIARSIPKAN' };
@@ -102,10 +102,10 @@ export function LettersInPage() {
   const { view, q, page, size, sort, dir, filters, set } = ls;
   const sifatList = useRefValues('sifat', ['Biasa', 'Segera', 'Penting', 'Rahasia']);
   const jenisList = useRefValues('jenis_surat', REF_KATEGORI.jenis_surat.defaults);
-  const apiParams = { ...paramsFor(view, user.role), q, page, pageSize: size, sort, dir, from: filters.dari, to: filters.sampai, sifat: filters.sifat, prioritas: filters.prioritas, jenis: filters.jenis, klasifikasi: filters.klasifikasi };
+  const apiParams = { ...paramsFor(view, user), q, page, pageSize: size, sort, dir, from: filters.dari, to: filters.sampai, sifat: filters.sifat, prioritas: filters.prioritas, jenis: filters.jenis, klasifikasi: filters.klasifikasi };
   const query = useLettersIn(apiParams);
   const rows = query.data?.items || [];
-  const leader = ['pimpinan', 'superadmin'].includes(user.role);
+  const leader = can.approve(user);
   const bulkable = can.manageIn(user) || leader;
   const sel = useSelection(rows.map((r) => r.id), `${view}|${q}|${page}|${JSON.stringify(filters)}`);
   const bulk = useBulkAction(KEYS, (id) => rows.find((r) => r.id === id)?.perihal || `Surat ${id}`);
@@ -160,7 +160,7 @@ export function LettersInPage() {
         {can.manageIn(user) && <Button size="sm" onClick={() => setOpen('teruskan')}>Ajukan untuk ditinjau</Button>}
         {leader && <Button size="sm" onClick={() => { setDisp(emptyDispose()); setOpen('disposisi'); }}>Beri disposisi</Button>}
         {can.manageIn(user) && <Button size="sm" variant="outline" onClick={() => setOpen('arsip')}>Arsipkan</Button>}
-        {(can.manageIn(user) || user.role === 'superadmin') && <Button size="sm" variant="destructive" onClick={() => setOpen('hapus')}>Hapus</Button>}
+        {(can.manageIn(user) || can.admin(user)) && <Button size="sm" variant="destructive" onClick={() => setOpen('hapus')}>Hapus</Button>}
       </BulkBar>
       {bulk.dialog}
 

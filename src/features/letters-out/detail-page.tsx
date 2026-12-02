@@ -21,7 +21,6 @@ import { Async } from '@/components/app/states';
 import { Stamp, StatusOut } from '@/components/app/status';
 import { Steps } from '@/components/app/steps';
 import { useAction } from '@/components/app/use-action';
-import { useUser } from '@/components/app/user-context';
 import { METODE_KIRIM, OUT_DONE, OUT_REVISI, type StatusOut as StatusOutKey } from '@/domain/letter-out';
 import { useRefValues } from '@/features/reference/api';
 import { api } from '@/lib/api-client';
@@ -209,7 +208,6 @@ function EditDialog({ d, onClose }: { d: LetterOutDetail; onClose: () => void })
 }
 
 function Detail({ d }: { d: LetterOutDetail }) {
-  const user = useUser();
   const router = useRouter();
   const l = d.letter; const c = d.can; const s = l.status as StatusOutKey;
   const [dlg, setDlg] = useState<Dlg>(null);
@@ -244,7 +242,7 @@ function Detail({ d }: { d: LetterOutDetail }) {
           <Section title="Surat bertanda tangan"><FileList files={group(['TTD'])} empty="Belum ada pindaian surat yang sudah ditandatangani." /></Section>
           {rest.length > 0 && <Section title={`Dokumen lain (${rest.length})`}><FileList files={rest} /></Section>}
           <Section title="Catatan dan riwayat">
-            <Card><CardContent><Discussion base={`/letters-out/${l.id}`} queryKey={['out', String(l.id)]} canWrite={c.komentar && user.role !== 'viewer'} /></CardContent></Card>
+            <Card><CardContent><Discussion base={`/letters-out/${l.id}`} queryKey={['out', String(l.id)]} canWrite={c.komentar} /></CardContent></Card>
           </Section>
         </div>
 
